@@ -27,6 +27,22 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      # Reuse one signing key so future APK installs update in place.
+      - name: Prepare Android signing directory
+        run: mkdir -p "$HOME/.android"
+
+      - name: Restore stable debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: arix-call-debug-keystore-v1
+
+      - name: Create debug signing key if missing
+        run: |
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
       - name: Build debug APK
         working-directory: android
         run: gradle --no-daemon assembleDebug

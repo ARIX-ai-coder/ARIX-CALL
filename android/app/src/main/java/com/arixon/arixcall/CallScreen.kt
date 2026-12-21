@@ -77,6 +77,7 @@ internal fun CallScreen(modifier: Modifier = Modifier) {
         if (roomCode.length != 10) { state = "Invalid room code."; return }
         busy = true
         state = "Requesting authenticated room ticket..."
+        room = roomCode
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -90,8 +91,12 @@ internal fun CallScreen(modifier: Modifier = Modifier) {
                             busy = false
                             room = roomCode
                             val audio = ArixAudioEngine(context.applicationContext, ::sendSignal) { message -> state = message }
-                            if (audio.start()) engine = audio else state = "Signaling joined, but microphone setup failed."
-                            state = "Secure media transport initializing • waiting for peer."
+                            if (audio.start()) {
+                                engine = audio
+                                state = "Microphone ready • waiting for peer."
+                            } else {
+                                state = "Signaling joined, but microphone setup failed. End the call and check microphone permission."
+                            }
                         }
                         override fun onMessage(webSocket: WebSocket, text: String) {
                             val packet = runCatching { JSONObject(text) }.getOrNull() ?: return
@@ -147,8 +152,12 @@ internal fun CallScreen(modifier: Modifier = Modifier) {
                 }
             }
             result.fold(
-                { room = roomCode; state = "Opening authenticated audio room..." },
-                { busy = false; state = "Could not connect: " + (it.message ?: "Check server and account.") }
+                { /* WebSocket callbacks own status; do not overwrite a fast onOpen event. */ },
+                {
+                    busy = false
+                    room = ""
+                    state = "Could not connect: " + (it.message ?: "Check server and account.")
+                }
             )
         }
     }

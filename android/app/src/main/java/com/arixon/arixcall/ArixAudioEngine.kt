@@ -25,7 +25,9 @@ internal class ArixAudioEngine(
     private var factory: PeerConnectionFactory? = null
     private var audioDeviceModule: JavaAudioDeviceModule? = null
     private var remoteDescriptionReady = false
+    private var localDescriptionReady = false
     private val pendingRemoteIce = mutableListOf<IceCandidate>()
+    private val pendingLocalIce = mutableListOf<IceCandidate>()
     private var audioSource: AudioSource? = null
     private var localTrack: AudioTrack? = null
     private var peer: PeerConnection? = null
@@ -85,18 +87,17 @@ internal class ArixAudioEngine(
         override fun onIceConnectionReceivingChange(receiving: Boolean) {}
         override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
         override fun onIceCandidate(candidate: IceCandidate) {
-            sendSignal(JSONObject()
-                .put("type", "ice")
-                .put("sdpMid", candidate.sdpMid)
-                .put("sdpMLineIndex", candidate.sdpMLineIndex)
-                .put("candidate", candidate.sdp))
+            if (localDescriptionReady) sendLocalIce(candidate) else pendingLocalIce.add(candidate)
         }
         override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) {}
         override fun onAddStream(stream: org.webrtc.MediaStream) {}
         override fun onRemoveStream(stream: org.webrtc.MediaStream) {}
         override fun onDataChannel(channel: org.webrtc.DataChannel) { channel.close() }
         override fun onRenegotiationNeeded() {}
-        override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<out org.webrtc.MediaStream>) {}
+        override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<out org.webrtc.MediaStream>) {
+            (receiver.track() as? AudioTrack)?.setEnabled(true)
+            onState("Remote audio track received")
+        }
         override fun onTrack(transceiver: org.webrtc.RtpTransceiver) {
             (transceiver.receiver.track() as? AudioTrack)?.setEnabled(true)
             onState("Remote audio track received")
@@ -110,9 +111,12 @@ internal class ArixAudioEngine(
         val connection = peer ?: return
         connection.createOffer(object : SdpObserver {
             override fun onCreateSuccess(description: SessionDescription) {
+                localDescriptionReady = false
                 connection.setLocalDescription(object : SdpObserver {
                     override fun onSetSuccess() {
+                        localDescriptionReady = true
                         sendSignal(JSONObject().put("type", "offer").put("sdp", description.description))
+                        flushLocalIce()
                         onState("Offer sent • waiting for answer")
                     }
                     override fun onSetFailure(error: String) { onState("Could not set local offer: $error") }
@@ -134,9 +138,12 @@ internal class ArixAudioEngine(
                 flushRemoteIce()
                 connection.createAnswer(object : SdpObserver {
                     override fun onCreateSuccess(description: SessionDescription) {
+                        localDescriptionReady = false
                         connection.setLocalDescription(object : SdpObserver {
                             override fun onSetSuccess() {
+                                localDescriptionReady = true
                                 sendSignal(JSONObject().put("type", "answer").put("sdp", description.description))
+                                flushLocalIce()
                                 onState("Answer sent • connecting audio")
                             }
                             override fun onSetFailure(error: String) { onState("Could not set local answer: $error") }
@@ -183,6 +190,16 @@ internal class ArixAudioEngine(
         pendingRemoteIce.clear()
     }
 
+    private fun sendLocalIce(candidate: IceCandidate) {
+        sendSignal(JSONObject().put("type", "ice").put("sdpMid", candidate.sdpMid)
+            .put("sdpMLineIndex", candidate.sdpMLineIndex).put("candidate", candidate.sdp))
+    }
+
+    private fun flushLocalIce() {
+        pendingLocalIce.forEach { sendLocalIce(it) }
+        pendingLocalIce.clear()
+    }
+
     fun setMuted(value: Boolean) {
         muted = value
         localTrack?.setEnabled(!value)
@@ -211,6 +228,9 @@ internal class ArixAudioEngine(
         factory = null
         audioDeviceModule = null
         pendingRemoteIce.clear()
+        pendingLocalIce.clear()
+        remoteDescriptionReady = false
+        localDescriptionReady = false
     }
 
     private fun simpleObserver(label: String) = object : SdpObserver {

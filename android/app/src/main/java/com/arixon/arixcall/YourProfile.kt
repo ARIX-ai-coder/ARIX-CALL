@@ -41,7 +41,7 @@ internal fun YourProfileScreen(modifier: Modifier = Modifier) {
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Connect to the ARIX CALL account service.") }
 
-    fun saveAccount(accessToken: String, id: String, name: String) {
+    fun saveAccount(accessToken: String, id: String, name: String): Boolean {
         val encrypted = LocalVault.encrypt(context, JSONObject()
             .put("token", accessToken).put("arixId", id).put("displayName", name).toString())
         if (encrypted != null) {
@@ -51,7 +51,11 @@ internal fun YourProfileScreen(modifier: Modifier = Modifier) {
             signedInName = name
             arixId = id
             customName = name
-        } else status = "Could not securely save account session."
+            return true
+        } else {
+            status = "Could not securely save account session."
+            return false
+        }
     }
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -106,8 +110,9 @@ internal fun YourProfileScreen(modifier: Modifier = Modifier) {
                                 busy = false
                                 result.fold({ response ->
                                     val user = response.optJSONObject("user") ?: JSONObject()
-                                    saveAccount(response.optString("access_token"), user.optString("arix_id"), user.optString("display_name"))
-                                    password = ""; status = "ARIX account created and signed in."
+                                    val saved = saveAccount(response.optString("access_token"), user.optString("arix_id"), user.optString("display_name"))
+                                    password = ""
+                                    if (saved) status = "ARIX account created and signed in."
                                 }, { status = "Registration failed: ${it.message ?: "Please check details."}" })
                             }
                         }, enabled = !busy && apiUrl.isNotBlank() && arixId.trim().length >= 3 && customName.isNotBlank() && password.length >= 10,
@@ -122,8 +127,9 @@ internal fun YourProfileScreen(modifier: Modifier = Modifier) {
                                 busy = false
                                 result.fold({ response ->
                                     val user = response.optJSONObject("user") ?: JSONObject()
-                                    saveAccount(response.optString("access_token"), user.optString("arix_id"), user.optString("display_name"))
-                                    password = ""; status = "Signed in to ARIX CALL."
+                                    val saved = saveAccount(response.optString("access_token"), user.optString("arix_id"), user.optString("display_name"))
+                                    password = ""
+                                    if (saved) status = "Signed in to ARIX CALL."
                                 }, { status = "Login failed: ${it.message ?: "Please check details."}" })
                             }
                         }, enabled = !busy && apiUrl.isNotBlank() && arixId.trim().length >= 3 && password.length >= 10,
