@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -13,6 +15,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -169,7 +175,7 @@ internal fun CallScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(color = CallPanel, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("ARIX INTERNET AUDIO", color = CallGold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
@@ -203,7 +209,7 @@ internal fun CallScreen(modifier: Modifier = Modifier) {
                     }
                     OutlinedTextField(value = joinInput, onValueChange = {
                         joinInput = it.uppercase().filter(Char::isLetterOrDigit).take(10)
-                    }, label = { Text("Enter room code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }, label = { Text("Enter room code") }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Ascii, autoCorrect = false, imeAction = ImeAction.Done), modifier = Modifier.fillMaxWidth())
                     OutlinedButton(onClick = { requestAndConnect(joinInput) },
                         enabled = !busy && token.isNotBlank() && joinInput.length == 10, modifier = Modifier.fillMaxWidth()) {
                         Text("Join audio call")
