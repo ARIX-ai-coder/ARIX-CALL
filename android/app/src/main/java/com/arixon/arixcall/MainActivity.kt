@@ -5,6 +5,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -53,6 +56,24 @@ private fun createRoomCode(): String {
     return buildString { repeat(10) { append(CODE_CHARS[random.nextInt(CODE_CHARS.length)]) } }
 }
 
+private fun describeNetwork(context: Context): String {
+    val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    val network = manager.activeNetwork ?: return "Offline — no active network"
+    val caps = manager.getNetworkCapabilities(network) ?: return "Network status unavailable"
+    if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return "Connected — internet unavailable"
+    val transport = when {
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile data"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+        else -> "Other network"
+    }
+    return if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+        "Internet available • $transport"
+    } else {
+        "Network connected • $transport • internet not verified"
+    }
+}
+
 @Composable
 private fun ArixCallApp() {
     var selected by remember { mutableIntStateOf(0) }
@@ -64,9 +85,7 @@ private fun ArixCallApp() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
     val contacts = remember {
-        mutableStateListOf<String>().apply {
-            addAll(prefs.getStringSet(CONTACTS_KEY, emptySet()).orEmpty().sorted())
-        }
+        mutableStateListOf<String>().apply { addAll(prefs.getStringSet(CONTACTS_KEY, emptySet()).orEmpty().sorted()) }
     }
     var micGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
@@ -74,32 +93,38 @@ private fun ArixCallApp() {
     var cameraGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
+    var networkStatus by remember { mutableStateOf(describeNetwork(context)) }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { micGranted = it }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { cameraGranted = it }
+    DisposableEffect(context) {
+        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { networkStatus = describeNetwork(context) }
+            override fun onLost(network: Network) { networkStatus = describeNetwork(context) }
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                networkStatus = describeNetwork(context)
+            }
+        }
+        manager.registerDefaultNetworkCallback(callback)
+        networkStatus = describeNetwork(context)
+        onDispose { manager.unregisterNetworkCallback(callback) }
+    }
     val tabs = listOf("Calls", "Chats", "Contacts")
     val icons = listOf(Icons.Default.Call, Icons.Default.Chat, Icons.Default.Contacts)
 
-    fun saveContacts() {
-        prefs.edit().putStringSet(CONTACTS_KEY, contacts.toSet()).apply()
-    }
+    fun saveContacts() { prefs.edit().putStringSet(CONTACTS_KEY, contacts.toSet()).apply() }
 
-    MaterialTheme(colorScheme = darkColorScheme(
-        background = Ink, surface = Panel, primary = Gold,
-        onBackground = Color.White, onSurface = Color.White
-    )) {
+    MaterialTheme(colorScheme = darkColorScheme(background = Ink, surface = Panel, primary = Gold, onBackground = Color.White, onSurface = Color.White)) {
         Scaffold(
             containerColor = Ink,
             bottomBar = {
                 NavigationBar(containerColor = Panel, contentColor = Gold) {
                     tabs.forEachIndexed { index, label ->
                         NavigationBarItem(
-                            selected = selected == index,
-                            onClick = { selected = index },
-                            icon = { Icon(icons[index], contentDescription = label) },
-                            label = { Text(label) },
+                            selected = selected == index, onClick = { selected = index },
+                            icon = { Icon(icons[index], contentDescription = label) }, label = { Text(label) },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Gold, selectedTextColor = Gold,
-                                indicatorColor = Color(0xFF332817),
+                                selectedIconColor = Gold, selectedTextColor = Gold, indicatorColor = Color(0xFF332817),
                                 unselectedIconColor = Muted, unselectedTextColor = Muted
                             )
                         )
@@ -107,9 +132,7 @@ private fun ArixCallApp() {
                 }
             }
         ) { padding ->
-            Column(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 22.dp, vertical = 18.dp)
-            ) {
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 22.dp, vertical = 18.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(42.dp).background(Gold, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
                         Text("A", color = Ink, fontWeight = FontWeight.Black, fontSize = 24.sp)
@@ -121,18 +144,14 @@ private fun ArixCallApp() {
                     }
                 }
                 Spacer(Modifier.height(30.dp))
-                Text(
-                    when (selected) { 0 -> "Start a connection."; 1 -> "Your conversations."; else -> "Your people." },
-                    color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold
-                )
+                Text(when (selected) { 0 -> "Start a connection."; 1 -> "Your conversations."; else -> "Your people." },
+                    color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    when (selected) {
-                        0 -> "Create an invite code or prepare your device."
-                        1 -> "Your messages will appear here when chat is connected."
-                        else -> "Save ARIX IDs on this device."
-                    }, color = Muted, fontSize = 14.sp
-                )
+                Text(when (selected) {
+                    0 -> "Create an invite code or prepare your device."
+                    1 -> "Your messages will appear here when chat is connected."
+                    else -> "Save ARIX IDs on this device."
+                }, color = Muted, fontSize = 14.sp)
                 Spacer(Modifier.height(22.dp))
 
                 if (selected == 0) {
@@ -163,19 +182,29 @@ private fun ArixCallApp() {
                                 onValueChange = { joinCode = it.uppercase().filter(Char::isLetterOrDigit).take(10) },
                                 modifier = Modifier.fillMaxWidth(), label = { Text("Enter 10-character room code") },
                                 singleLine = true, colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Gold, focusedLabelColor = Gold,
-                                    cursorColor = Gold, unfocusedBorderColor = Color(0xFF555555)))
+                                    focusedBorderColor = Gold, focusedLabelColor = Gold, cursorColor = Gold,
+                                    unfocusedBorderColor = Color(0xFF555555)))
                             Spacer(Modifier.height(8.dp))
-                            OutlinedButton(onClick = { }, enabled = joinCode.length == 10,
-                                modifier = Modifier.fillMaxWidth()) { Text("Join room — server setup pending") }
+                            OutlinedButton(onClick = { }, enabled = joinCode.length == 10, modifier = Modifier.fillMaxWidth()) {
+                                Text("Join room — server setup pending")
+                            }
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
                     Surface(color = Panel, shape = RoundedCornerShape(18.dp),
                         modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF383027), RoundedCornerShape(18.dp))) {
                         Column(Modifier.padding(16.dp)) {
-                            Text("DEVICE PERMISSIONS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                            Text("CONNECTION DIAGNOSTICS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(8.dp))
+                            Text(networkStatus, color = Color.White, fontSize = 13.sp)
+                            Spacer(Modifier.height(4.dp))
+                            Text("This checks Android network availability only; it does not confirm ARIX signaling or call connectivity.",
+                                color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                            Spacer(Modifier.height(12.dp))
+                            HorizontalDivider(color = Color(0xFF383027))
                             Spacer(Modifier.height(10.dp))
+                            Text("DEVICE PERMISSIONS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(8.dp))
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.weight(1f)) {
                                     Text("Microphone", color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -194,7 +223,6 @@ private fun ArixCallApp() {
                                     Text(if (cameraGranted) "Allowed" else "Enable")
                                 }
                             }
-                            Text("Permissions prepare the device; live calling is not connected yet.", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
                         }
                     }
                 } else if (selected == 1) {
@@ -205,9 +233,7 @@ private fun ArixCallApp() {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("${contacts.size} saved ARIX ID(s)", color = Muted, fontSize = 12.sp)
                         Button(onClick = { newContactId = ""; contactError = ""; showAddContact = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Ink)) {
-                            Text("Add contact")
-                        }
+                            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Ink)) { Text("Add contact") }
                     }
                     Spacer(Modifier.height(12.dp))
                     if (contacts.isEmpty()) {
@@ -222,8 +248,7 @@ private fun ArixCallApp() {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(contacts, key = { it }) { id ->
                                 Surface(color = Panel, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Row(Modifier.padding(start = 15.dp, end = 5.dp, top = 7.dp, bottom = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically) {
+                                    Row(Modifier.padding(start = 15.dp, end = 5.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Box(Modifier.size(38.dp).background(Color(0xFF332817), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
                                             Text("A", color = Gold, fontWeight = FontWeight.Bold)
                                         }
@@ -245,8 +270,7 @@ private fun ArixCallApp() {
 
         if (showAddContact) {
             AlertDialog(
-                onDismissRequest = { showAddContact = false },
-                containerColor = Panel,
+                onDismissRequest = { showAddContact = false }, containerColor = Panel,
                 title = { Text("Add ARIX contact", color = Color.White) },
                 text = {
                     Column {
