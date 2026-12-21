@@ -31,7 +31,7 @@ internal fun YourProfileScreen() {
     val account = remember { runCatching { JSONObject(accountData ?: "{}") }.getOrNull() }
     var arixId by remember { mutableStateOf(initial?.optString("arixId", "") ?: "") }
     var customName by remember { mutableStateOf(initial?.optString("customName", "") ?: "") }
-    var apiUrl by remember { mutableStateOf(prefs.getString("arix_api_url", "") ?: "") }
+    var apiUrl by remember { mutableStateOf(prefs.getString("arix_api_url", "https://arix-call-signaling-c2mp.onrender.com") ?: "https://arix-call-signaling-c2mp.onrender.com") }
     var password by remember { mutableStateOf("") }
     var token by remember { mutableStateOf(account?.optString("token", "") ?: "") }
     var signedInId by remember { mutableStateOf(account?.optString("arixId", "") ?: "") }
