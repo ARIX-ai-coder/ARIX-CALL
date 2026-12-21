@@ -1,24 +1,24 @@
 # ARIX CALL
 
-ARIX CALL is an Android Kotlin + Jetpack Compose app foundation and a FastAPI WebSocket signaling service under development.
+ARIX CALL is an Android Kotlin + Jetpack Compose app foundation and a FastAPI WebSocket signaling prototype under development.
 
-## Current status
+## Current build: 0.2.0
 
-- Android app shell and GitHub Actions debug-APK workflow.
+- Updated Calls screen with locally generated 10-character invite codes and copy action.
+- Room-code entry UI is present, but joining is intentionally disabled until authenticated signaling is connected.
 - FastAPI signaling prototype with room-scoped HMAC ticket validation.
 - Render Blueprint configuration in `render.yaml`.
 
-**Not production-ready yet:** Android WebRTC audio/video, chat storage, authenticated ARIX ID accounts, ticket issuance, LAN discovery, incoming-call notifications, secure client-side chat, and verified end-to-end encryption are not yet implemented and tested. Do not use this build for private conversations or real credentials.
+**Not production-ready:** Android WebRTC audio/video, authenticated ARIX ID accounts, ticket issuance, connected room joining, persistent chat, LAN discovery, incoming-call notifications, secure client-side chat, and verified end-to-end encryption are not implemented and tested. Do not use this build for private conversations or real credentials.
 
-## Deploy the signaling service on Render
+## Signaling deployment
 
-1. Connect the GitHub repository to Render and create a Blueprint from `render.yaml`.
-2. Set `ARIX_SIGNALING_SECRET` to a randomly generated secret of at least 32 characters in the Render environment.
-3. Deploy and check the `/health` endpoint.
+1. Create the Render Blueprint from `render.yaml`.
+2. Set `ARIX_SIGNALING_SECRET` to a random secret of at least 32 characters in Render environment settings.
+3. Deploy and check `/health`.
+4. Implement an authenticated ticket-issuing service before enabling Android room joining.
 
-The WebSocket endpoint is `/ws/{room}` and requires a short-lived room ticket in the `ticket` query parameter. Tickets use the format `room:expiry:signature`, where the signature is HMAC-SHA256 over `room:expiry` using `ARIX_SIGNALING_SECRET`. Ticket issuance must be added to the authenticated account service; do not expose the secret in the Android app or source repository.
-
-The Render free plan may sleep after inactivity. Use a suitable paid service for dependable always-on calling infrastructure. A TURN service is also required for reliable calls across restrictive networks.
+The WebSocket endpoint is `/ws/{room}` and requires a short-lived room ticket in the `ticket` query parameter. Never expose the HMAC secret in the Android app or source repository. Render free services may sleep after inactivity; dependable calling also requires suitable always-on hosting and TURN infrastructure.
 
 ## Build Android
 
@@ -29,8 +29,4 @@ cd android
 gradle assembleDebug
 ```
 
-The APK is generated at `android/app/build/outputs/apk/debug/app-debug.apk`. Every push to `main` starts the **ARIX CALL Android Build** GitHub Actions workflow. Download the APK from a successful run's Artifacts section.
-
-## Security notes
-
-WebRTC DTLS-SRTP protects media in transit, but does not by itself establish verified end-to-end encryption. ARIX CALL must implement authenticated identity/key verification, client-side chat encryption, secure key storage and recovery, multi-device handling, and independent security review before claiming verified E2EE.
+The APK is generated at `android/app/build/outputs/apk/debug/app-debug.apk`. Every push to `main` starts the **ARIX CALL Android Build** workflow.

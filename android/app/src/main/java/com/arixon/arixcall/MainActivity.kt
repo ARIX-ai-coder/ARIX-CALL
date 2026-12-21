@@ -1,5 +1,8 @@
 package com.arixon.arixcall
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,14 +20,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.security.SecureRandom
 
 private val Ink = Color(0xFF090909)
 private val Panel = Color(0xFF171717)
 private val Gold = Color(0xFFD8AE55)
 private val Muted = Color(0xFF999999)
+private const val CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -33,9 +39,19 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun createRoomCode(): String {
+    val random = SecureRandom()
+    return buildString {
+        repeat(10) { append(CODE_CHARS[random.nextInt(CODE_CHARS.length)]) }
+    }
+}
+
 @Composable
 private fun ArixCallApp() {
     var selected by remember { mutableIntStateOf(0) }
+    var roomCode by remember { mutableStateOf("") }
+    var joinCode by remember { mutableStateOf("") }
+    val context = LocalContext.current
     val tabs = listOf("Calls", "Chats", "Contacts")
     val icons = listOf(Icons.Default.Call, Icons.Default.Chat, Icons.Default.Contacts)
 
@@ -81,44 +97,76 @@ private fun ArixCallApp() {
                         Text("CONNECT • COMMUNICATE", color = Gold, fontSize = 9.sp, letterSpacing = 1.5.sp)
                     }
                 }
-                Spacer(Modifier.height(34.dp))
+                Spacer(Modifier.height(30.dp))
                 Text(
-                    when (selected) { 0 -> "Stay connected."; 1 -> "Your conversations."; else -> "People"; },
-                    color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold
+                    when (selected) { 0 -> "Start a connection."; 1 -> "Your conversations."; else -> "People"; },
+                    color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     when (selected) {
-                        0 -> "Your calling space, designed for clarity."
+                        0 -> "Create an invite code or enter one to join."
                         1 -> "Your messages will appear here when chat is connected."
                         else -> "Your saved contacts will appear here."
                     },
                     color = Muted, fontSize = 14.sp
                 )
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(22.dp))
                 if (selected == 0) {
                     Surface(
                         color = Panel,
                         shape = RoundedCornerShape(20.dp),
                         modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF383027), RoundedCornerShape(20.dp))
                     ) {
-                        Column(Modifier.padding(20.dp)) {
-                            Text("CALLING", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                        Column(Modifier.padding(18.dp)) {
+                            Text("NEW CALL ROOM", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(12.dp))
-                            Text("Real-time calling is not connected yet.", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "This foundation build contains the app interface only. WebRTC, account sign-in, chat and verified end-to-end encryption still need implementation and testing.",
-                                color = Muted, fontSize = 13.sp, lineHeight = 19.sp
-                            )
-                            Spacer(Modifier.height(18.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(8.dp).background(Gold, CircleShape))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Development build • Not for private communication", color = Gold, fontSize = 11.sp)
+                            Button(
+                                onClick = { roomCode = createRoomCode() },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Ink)
+                            ) { Text("Generate invite code", fontWeight = FontWeight.Bold) }
+                            if (roomCode.isNotEmpty()) {
+                                Spacer(Modifier.height(12.dp))
+                                Text("ROOM CODE", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
+                                Text(roomCode, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                                OutlinedButton(
+                                    onClick = {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("ARIX CALL room code", roomCode))
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Copy room code") }
                             }
+                            Spacer(Modifier.height(18.dp))
+                            HorizontalDivider(color = Color(0xFF383027))
+                            Spacer(Modifier.height(16.dp))
+                            Text("JOIN A ROOM", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = joinCode,
+                                onValueChange = { joinCode = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(10) },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Enter 10-character room code") },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Gold, focusedLabelColor = Gold,
+                                    cursorColor = Gold, unfocusedBorderColor = Color(0xFF555555)
+                                )
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { },
+                                enabled = joinCode.length == 10,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Join room — server setup pending") }
                         }
                     }
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        "Invite codes are generated on this device only. Live audio/video calling is not connected yet; room joining will be enabled after the signaling service and secure ticket flow are deployed.",
+                        color = Muted, fontSize = 12.sp, lineHeight = 18.sp
+                    )
                 } else {
                     Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                         Text(
