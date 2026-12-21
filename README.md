@@ -1,11 +1,21 @@
-# ARIX CALL
+# ARIX CALL API
 
-## Android build 0.9.0
+FastAPI service for ARIX CALL account registration, authenticated room tickets, WebRTC signaling relay, and opaque encrypted-message transport.
 
-- Black/gold Calls, Chats, Contacts, OFFLINE SERVER and Your Profile screens.
-- BLE nearby discovery and user-selected display-name advertising while the screen is open.
-- Your Profile stores a custom name and chosen ARIX ID using Android Keystore-backed local encryption.
-- Local ARIX ID contact book and encrypted device-local contact/message storage.
-- Android network diagnostics and local message persistence.
+## API
+- `GET /health`
+- `POST /auth/register` — `arix_id`, `display_name`, `password` (10+ chars)
+- `POST /auth/login`
+- `GET /auth/me` — Bearer token
+- `POST /rooms/ticket` — Bearer token + `{"room":"..."}`
+- `WS /ws/{room}?ticket=...` — offer/answer/ice/hangup signaling
+- `WS /ws/chat/{room}?token=...` — opaque ciphertext transport
+- `POST /messages` and `GET /messages/{room}`
 
-**Limitations:** profile identity is not an authenticated or verified account and is not synced. BLE discovery does not yet implement invite/accept, peer-to-peer data transfer, offline chat or audio/video calls. Device-local encryption protects saved data at rest only; verified network E2EE and real internet calling are not implemented or tested.
+Render generates independent authentication and signaling secrets. Do not commit secrets.
+
+## Security status
+Passwords use PBKDF2-HMAC-SHA256. Room tickets are short-lived HMAC tokens. The server treats chat ciphertext as opaque and does not decrypt it. This transport is **not by itself a verified end-to-end encryption protocol**: the Android clients still need an audited identity/key-verification protocol and encrypted media integration.
+
+## Persistence
+SQLite is suitable for local development only. For production, attach a persistent disk or migrate to managed PostgreSQL before relying on message history. Push notifications require a configured push provider and Android client token registration.

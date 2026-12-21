@@ -14,5 +14,7 @@ services:
         value: "2"
       - key: TOKEN_TTL_SECONDS
         value: "600"
+      - key: ARIX_AUTH_SECRET
+        generateValue: true
       - key: ARIX_SIGNALING_SECRET
-        sync: false
+        generateValue: true
