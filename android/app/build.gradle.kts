@@ -11,8 +11,8 @@ android {
         applicationId = "com.arixon.arixcall"
         minSdk = 24
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.10.0"
+        versionCode = 11
+        versionName = "0.11.0"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -31,5 +31,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("io.github.webrtc-sdk:android:150.7871.10")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

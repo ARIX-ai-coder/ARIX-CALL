@@ -1,6 +1,10 @@
 package com.arixon.arixcall
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -11,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -25,56 +30,189 @@ private val callHttp = OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECOND
 
 @Composable
 internal fun CallScreen(modifier: Modifier = Modifier) {
- val context = LocalContext.current
- val prefs = remember { context.getSharedPreferences("arix_call_local", Context.MODE_PRIVATE) }
- val session = remember { LocalVault.decrypt(context, prefs.getString("arix_account_encrypted", null)) }
- val account = remember { runCatching { JSONObject(session ?: "{}") }.getOrNull() }
- val token = account?.optString("token", "").orEmpty()
- val apiUrl = prefs.getString("arix_api_url", "https://arix-call-signaling-c2mp.onrender.com").orEmpty().trimEnd('/')
- val scope = rememberCoroutineScope()
- var room by remember { mutableStateOf("") }
- var joinInput by remember { mutableStateOf("") }
- var state by remember { mutableStateOf("Sign in to create or join a signaling room.") }
- var busy by remember { mutableStateOf(false) }
- var socket by remember { mutableStateOf<WebSocket?>(null) }
- var peerPresent by remember { mutableStateOf(false) }
- var joined by remember { mutableStateOf(false) }
- fun leaveRoom() { socket?.send(JSONObject().put("type", "hangup").toString()); socket?.close(1000, "Room closed"); socket = null; joined = false; peerPresent = false; room = ""; state = "Call room closed." }
- fun connect(roomCode: String) {
- if (token.isBlank()) { state = "Sign in from Your Profile first."; return }
- if (roomCode.length !in 8..64) { state = "Invalid room code."; return }
- busy = true; state = "Requesting authenticated room ticket..."
- scope.launch {
- val result = withContext(Dispatchers.IO) { runCatching {
- val response = ArixApi.request(apiUrl, "/rooms/ticket", "POST", JSONObject().put("room", roomCode), token)
- val ticket = response.getString("ticket")
- val wsUrl = apiUrl.replaceFirst("https://", "wss://") + "/ws/$roomCode?ticket=$ticket"
- callHttp.newWebSocket(Request.Builder().url(wsUrl).build(), object : WebSocketListener() {
- override fun onOpen(webSocket: WebSocket, response: Response) { socket = webSocket; joined = true; busy = false; state = "Signaling connected. Waiting for another participant." }
- override fun onMessage(webSocket: WebSocket, text: String) { val msg = runCatching { JSONObject(text) }.getOrNull() ?: return; when (msg.optString("type")) { "joined" -> { joined = true; state = "Room connected; waiting for peer." }; "peer_joined" -> { peerPresent = true; state = "Peer joined. Signaling path is ready." }; "peer_left" -> { peerPresent = false; state = "Peer left the room." }; "error" -> state = msg.optString("message", "Signaling error") } }
- override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { busy = false; joined = false; state = "Signaling failed: " + (t.message ?: "network error") }
- override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { joined = false; peerPresent = false; state = "Signaling connection closed." }
- })
- response
- } }
- result.fold({ room = roomCode; state = "Opening authenticated signaling connection..." }, { busy = false; state = "Could not connect: " + (it.message ?: "Check server and account.") })
- }
- }
- DisposableEffect(Unit) { onDispose { socket?.close(1000, "Screen closed") } }
- Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
- Surface(color = CallPanel, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
- Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
- Text("INTERNET CALL ROOM", color = CallGold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
- Text("Authenticated signaling", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
- Text("Create a room and share its code, or enter a code received from another ARIX CALL user.", color = CallMuted, fontSize = 12.sp)
- if (room.isNotBlank()) { Text("ROOM CODE", color = CallMuted, fontSize = 10.sp); Text(room, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp); Text(if (peerPresent) "Second participant connected" else if (joined) "Waiting for second participant" else "Connecting...", color = CallGold, fontSize = 12.sp); Button(onClick = { leaveRoom() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8C3030))) { Text("Leave room") } } else {
- Button(onClick = { val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; val random = java.security.SecureRandom(); val code = buildString { repeat(10) { append(chars[random.nextInt(chars.length)]) } }; connect(code) }, enabled = !busy && token.isNotBlank(), modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = CallGold, contentColor = Color(0xFF090909))) { Text("Create call room", fontWeight = FontWeight.Bold) }
- OutlinedTextField(value = joinInput, onValueChange = { joinInput = it.uppercase().filter(Char::isLetterOrDigit).take(10) }, label = { Text("Enter room code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
- OutlinedButton(onClick = { connect(joinInput) }, enabled = !busy && token.isNotBlank() && joinInput.length == 10, modifier = Modifier.fillMaxWidth()) { Text("Join call room") }
- }
- if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = CallGold)
- Text(state, color = CallMuted, fontSize = 12.sp)
- } }
- Text("This milestone connects authenticated room tickets and live WebSocket signaling only. Microphone media and WebRTC audio are not connected yet.", color = CallMuted, fontSize = 11.sp)
- }
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("arix_call_local", Context.MODE_PRIVATE) }
+    val session = remember { LocalVault.decrypt(context, prefs.getString("arix_account_encrypted", null)) }
+    val account = remember { runCatching { JSONObject(session ?: "{}") }.getOrNull() }
+    val token = account?.optString("token", "").orEmpty()
+    val apiUrl = prefs.getString("arix_api_url", "https://arix-call-signaling-c2mp.onrender.com").orEmpty().trimEnd('/')
+    val scope = rememberCoroutineScope()
+    var room by remember { mutableStateOf("") }
+    var joinInput by remember { mutableStateOf("") }
+    var state by remember { mutableStateOf("Sign in to create or join an audio call.") }
+    var busy by remember { mutableStateOf(false) }
+    var socket by remember { mutableStateOf<WebSocket?>(null) }
+    var engine by remember { mutableStateOf<ArixAudioEngine?>(null) }
+    var peerPresent by remember { mutableStateOf(false) }
+    var joined by remember { mutableStateOf(false) }
+    var muted by remember { mutableStateOf(false) }
+    var speaker by remember { mutableStateOf(false) }
+    var pendingRoom by remember { mutableStateOf("") }
+
+    fun sendSignal(packet: JSONObject) {
+        socket?.send(packet.toString())
+    }
+    fun stopCall() {
+        socket?.send(JSONObject().put("type", "hangup").toString())
+        socket?.close(1000, "Call ended")
+        socket = null
+        engine?.release()
+        engine = null
+        joined = false
+        peerPresent = false
+        muted = false
+        speaker = false
+        room = ""
+        state = "Call ended."
+    }
+
+    fun connect(roomCode: String) {
+        if (token.isBlank()) { state = "Sign in from Your Profile first."; return }
+        if (roomCode.length != 10) { state = "Invalid room code."; return }
+        busy = true
+        state = "Requesting authenticated room ticket..."
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val response = ArixApi.request(apiUrl, "/rooms/ticket", "POST", JSONObject().put("room", roomCode), token)
+                    val ticket = response.getString("ticket")
+                    val wsUrl = apiUrl.replaceFirst("https://", "wss://") + "/ws/$roomCode?ticket=$ticket"
+                    callHttp.newWebSocket(Request.Builder().url(wsUrl).build(), object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            socket = webSocket
+                            joined = true
+                            busy = false
+                            room = roomCode
+                            val audio = ArixAudioEngine(context.applicationContext, ::sendSignal) { message -> state = message }
+                            if (audio.start()) engine = audio else state = "Signaling joined, but microphone setup failed."
+                            state = "Secure media transport initializing • waiting for peer."
+                        }
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val packet = runCatching { JSONObject(text) }.getOrNull() ?: return
+                            when (packet.optString("type")) {
+                                "joined" -> {
+                                    joined = true
+                                    if (packet.optInt("peers") >= 2) {
+                                        peerPresent = true
+                                        state = "Peer present • preparing audio."
+                                    } else state = "Room ready • share the code with the other user."
+                                }
+                                "peer_joined" -> {
+                                    peerPresent = true
+                                    state = "Peer joined • creating audio offer."
+                                    engine?.createOffer()
+                                }
+                                "offer" -> {
+                                    peerPresent = true
+                                    state = "Incoming audio offer • negotiating."
+                                    engine?.acceptOffer(packet.optString("sdp"))
+                                }
+                                "answer" -> engine?.acceptAnswer(packet.optString("sdp"))
+                                "ice" -> engine?.addRemoteIce(packet)
+                                "peer_left" -> {
+                                    peerPresent = false
+                                    state = "Other participant left."
+                                }
+                                "hangup" -> {
+                                    peerPresent = false
+                                    state = "Other participant ended the call."
+                                    engine?.release()
+                                    engine = null
+                                }
+                                "error" -> state = packet.optString("message", "Signaling error")
+                            }
+                        }
+                        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                            busy = false
+                            joined = false
+                            engine?.release()
+                            engine = null
+                            state = "Signaling failed: " + (t.message ?: "network error")
+                        }
+                        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                            joined = false
+                            peerPresent = false
+                            engine?.release()
+                            engine = null
+                            state = "Call signaling closed."
+                        }
+                    })
+                    response
+                }
+            }
+            result.fold(
+                { room = roomCode; state = "Opening authenticated audio room..." },
+                { busy = false; state = "Could not connect: " + (it.message ?: "Check server and account.") }
+            )
+        }
+    }
+
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val requested = pendingRoom
+        pendingRoom = ""
+        if (granted && requested.isNotBlank()) connect(requested)
+        else state = "Microphone permission is required for audio calls."
+    }
+    fun requestAndConnect(code: String) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            connect(code)
+        } else {
+            pendingRoom = code
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            socket?.close(1000, "Call screen closed")
+            engine?.release()
+        }
+    }
+
+    Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Surface(color = CallPanel, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("ARIX INTERNET AUDIO", color = CallGold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                Text("WebRTC voice call", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                Text("Create a room and share its code, or enter a code received from another ARIX CALL user.", color = CallMuted, fontSize = 12.sp)
+                if (room.isNotBlank()) {
+                    Text("ROOM CODE", color = CallMuted, fontSize = 10.sp)
+                    Text(room, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                    Text(if (peerPresent) "Participant connected" else if (joined) "Waiting for participant" else "Connecting...", color = CallGold, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = {
+                            muted = !muted
+                            engine?.setMuted(muted)
+                        }, modifier = Modifier.weight(1f)) { Text(if (muted) "Unmute" else "Mute") }
+                        OutlinedButton(onClick = {
+                            speaker = !speaker
+                            engine?.setSpeaker(speaker)
+                        }, modifier = Modifier.weight(1f)) { Text(if (speaker) "Earpiece" else "Speaker") }
+                    }
+                    Button(onClick = { stopCall() }, modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8C3030))) { Text("End call") }
+                } else {
+                    Button(onClick = {
+                        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+                        val random = java.security.SecureRandom()
+                        val code = buildString { repeat(10) { append(chars[random.nextInt(chars.length)]) } }
+                        requestAndConnect(code)
+                    }, enabled = !busy && token.isNotBlank(), modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = CallGold, contentColor = Color(0xFF090909))) {
+                        Text("Create audio call", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedTextField(value = joinInput, onValueChange = {
+                        joinInput = it.uppercase().filter(Char::isLetterOrDigit).take(10)
+                    }, label = { Text("Enter room code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedButton(onClick = { requestAndConnect(joinInput) },
+                        enabled = !busy && token.isNotBlank() && joinInput.length == 10, modifier = Modifier.fillMaxWidth()) {
+                        Text("Join audio call")
+                    }
+                }
+                if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = CallGold)
+                Text(state, color = CallMuted, fontSize = 12.sp)
+            }
+        }
+        Text("Audio uses WebRTC DTLS-SRTP media encryption. Identity-verified end-to-end encryption, TURN relay, video, incoming-call notifications and real-device verification are not complete yet.", color = CallMuted, fontSize = 11.sp)
+    }
 }
