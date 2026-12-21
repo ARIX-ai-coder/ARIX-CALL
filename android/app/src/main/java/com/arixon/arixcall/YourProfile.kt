@@ -2,6 +2,8 @@ package com.arixon.arixcall
 
 import android.content.Context
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,7 +23,7 @@ private val ProfilePanel = Color(0xFF171717)
 private val ProfileMuted = Color(0xFF999999)
 
 @Composable
-internal fun YourProfileScreen() {
+internal fun YourProfileScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("arix_call_local", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
@@ -52,7 +54,7 @@ internal fun YourProfileScreen() {
         } else status = "Could not securely save account session."
     }
 
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Surface(color = ProfilePanel, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 Text("YOUR PROFILE", color = ProfileGold, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)

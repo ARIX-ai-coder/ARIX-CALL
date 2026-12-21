@@ -227,9 +227,9 @@ private fun ArixCallApp() {
                 } else if (selected == 3) {
                     OfflineServerScreen()
                 } else {
-                    YourProfileScreen()
+                    YourProfileScreen(modifier = Modifier.weight(1f))
                 }
-                if (selected != 1) Spacer(Modifier.weight(1f))
+                if (selected != 1 && selected != 4) Spacer(Modifier.weight(1f))
                 Text("ARIXON • BUILDING CONNECTIONS", color = Color(0xFF666666), fontSize = 10.sp, letterSpacing = 1.2.sp)
             }
         }
