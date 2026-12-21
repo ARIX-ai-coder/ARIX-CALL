@@ -188,76 +188,7 @@ private fun ArixCallApp() {
                 Spacer(Modifier.height(22.dp))
 
                 if (selected == 0) {
-                    Surface(color = Panel, shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF383027), RoundedCornerShape(20.dp))) {
-                        Column(Modifier.padding(18.dp)) {
-                            Text("NEW CALL ROOM", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(12.dp))
-                            Button(onClick = { roomCode = createRoomCode() }, modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Ink)) {
-                                Text("Generate invite code", fontWeight = FontWeight.Bold)
-                            }
-                            if (roomCode.isNotEmpty()) {
-                                Spacer(Modifier.height(12.dp))
-                                Text("ROOM CODE", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
-                                Text(roomCode, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                                OutlinedButton(onClick = {
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    clipboard.setPrimaryClip(ClipData.newPlainText("ARIX CALL room code", roomCode))
-                                }, modifier = Modifier.fillMaxWidth()) { Text("Copy room code") }
-                            }
-                            Spacer(Modifier.height(18.dp))
-                            HorizontalDivider(color = Color(0xFF383027))
-                            Spacer(Modifier.height(16.dp))
-                            Text("JOIN A ROOM", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(value = joinCode,
-                                onValueChange = { joinCode = it.uppercase().filter(Char::isLetterOrDigit).take(10) },
-                                modifier = Modifier.fillMaxWidth(), label = { Text("Enter 10-character room code") },
-                                singleLine = true, colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Gold, focusedLabelColor = Gold, cursorColor = Gold,
-                                    unfocusedBorderColor = Color(0xFF555555)))
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedButton(onClick = { }, enabled = joinCode.length == 10, modifier = Modifier.fillMaxWidth()) {
-                                Text("Join room — server setup pending")
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Surface(color = Panel, shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF383027), RoundedCornerShape(18.dp))) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text("CONNECTION DIAGNOSTICS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(8.dp))
-                            Text(networkStatus, color = Color.White, fontSize = 13.sp)
-                            Spacer(Modifier.height(4.dp))
-                            Text("This checks Android network availability only; it does not confirm ARIX signaling or call connectivity.",
-                                color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
-                            Spacer(Modifier.height(12.dp))
-                            HorizontalDivider(color = Color(0xFF383027))
-                            Spacer(Modifier.height(10.dp))
-                            Text("DEVICE PERMISSIONS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(8.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("Microphone", color = Color.White, fontWeight = FontWeight.SemiBold)
-                                    Text(if (micGranted) "Permission granted" else "Permission not granted", color = Muted, fontSize = 12.sp)
-                                }
-                                OutlinedButton(onClick = { if (!micGranted) micPermission.launch(Manifest.permission.RECORD_AUDIO) }) {
-                                    Text(if (micGranted) "Allowed" else "Enable")
-                                }
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("Camera", color = Color.White, fontWeight = FontWeight.SemiBold)
-                                    Text(if (cameraGranted) "Permission granted" else "Permission not granted", color = Muted, fontSize = 12.sp)
-                                }
-                                OutlinedButton(onClick = { if (!cameraGranted) cameraPermission.launch(Manifest.permission.CAMERA) }) {
-                                    Text(if (cameraGranted) "Allowed" else "Enable")
-                                }
-                            }
-                        }
-                    }
+                    CallScreen(modifier = Modifier.weight(1f))
                 } else if (selected == 1) {
                     ChatScreen(modifier = Modifier.weight(1f))
                 } else if (selected == 2) {
