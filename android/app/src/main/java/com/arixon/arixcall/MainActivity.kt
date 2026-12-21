@@ -46,6 +46,8 @@ private const val CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 private const val PREFS = "arix_call_local"
 private const val CONTACTS_KEY = "saved_arix_ids"
 private const val MESSAGES_KEY = "local_chat_messages"
+private const val CONTACTS_ENCRYPTED_KEY = "saved_arix_ids_encrypted"
+private const val MESSAGES_ENCRYPTED_KEY = "local_chat_messages_encrypted"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -89,12 +91,17 @@ private fun ArixCallApp() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
     val contacts = remember {
-        mutableStateListOf<String>().apply { addAll(prefs.getStringSet(CONTACTS_KEY, emptySet()).orEmpty().sorted()) }
+        val encrypted = LocalVault.decrypt(context, prefs.getString(CONTACTS_ENCRYPTED_KEY, null))
+        val legacy = prefs.getStringSet(CONTACTS_KEY, emptySet()).orEmpty().sorted()
+        val restored = encrypted?.let { runCatching { JSONArray(it).let { a -> (0 until a.length()).map(a::getString) } }.getOrNull() } ?: legacy
+        mutableStateListOf<String>().apply { addAll(restored) }
     }
     val chatMessages = remember {
+        val encrypted = LocalVault.decrypt(context, prefs.getString(MESSAGES_ENCRYPTED_KEY, null))
+        val raw = encrypted ?: prefs.getString(MESSAGES_KEY, "[]")
         mutableStateListOf<String>().apply {
             runCatching {
-                val array = JSONArray(prefs.getString(MESSAGES_KEY, "[]"))
+                val array = JSONArray(raw)
                 for (i in 0 until array.length()) add(array.getString(i))
             }
         }
@@ -124,11 +131,19 @@ private fun ArixCallApp() {
     val tabs = listOf("Calls", "Chats", "Contacts")
     val icons = listOf(Icons.Default.Call, Icons.Default.Chat, Icons.Default.Contacts)
 
-    fun saveContacts() { prefs.edit().putStringSet(CONTACTS_KEY, contacts.toSet()).apply() }
+    fun saveContacts() {
+        val array = JSONArray()
+        contacts.forEach { array.put(it) }
+        LocalVault.encrypt(context, array.toString())?.let { encrypted ->
+            prefs.edit().putString(CONTACTS_ENCRYPTED_KEY, encrypted).remove(CONTACTS_KEY).apply()
+        }
+    }
     fun saveMessages() {
         val array = JSONArray()
         chatMessages.forEach { array.put(it) }
-        prefs.edit().putString(MESSAGES_KEY, array.toString()).apply()
+        LocalVault.encrypt(context, array.toString())?.let { encrypted ->
+            prefs.edit().putString(MESSAGES_ENCRYPTED_KEY, encrypted).remove(MESSAGES_KEY).apply()
+        }
     }
 
     MaterialTheme(colorScheme = darkColorScheme(background = Ink, surface = Panel, primary = Gold, onBackground = Color.White, onSurface = Color.White)) {
