@@ -129,8 +129,8 @@ private fun ArixCallApp() {
         networkStatus = describeNetwork(context)
         onDispose { manager.unregisterNetworkCallback(callback) }
     }
-    val tabs = listOf("Calls", "Chats", "Contacts", "Offline")
-    val icons = listOf(Icons.Default.Call, Icons.Default.Chat, Icons.Default.Contacts, Icons.Default.Bluetooth)
+    val tabs = listOf("Calls", "Chats", "Contacts", "Offline", "Your Profile")
+    val icons = listOf(Icons.Default.Call, Icons.Default.Chat, Icons.Default.Contacts, Icons.Default.Bluetooth, Icons.Default.Contacts)
 
     fun saveContacts() {
         val array = JSONArray()
@@ -316,9 +316,10 @@ private fun ArixCallApp() {
                             }
                         }
                     }
-                }
-                } else {
+                } else if (selected == 3) {
                     OfflineServerScreen()
+                } else {
+                    YourProfileScreen()
                 }
                 Spacer(Modifier.weight(1f))
                 Text("ARIXON • BUILDING CONNECTIONS", color = Color(0xFF666666), fontSize = 10.sp, letterSpacing = 1.2.sp)

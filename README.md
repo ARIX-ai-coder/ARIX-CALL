@@ -1,11 +1,11 @@
 # ARIX CALL
 
-## Android build 0.8.0
+## Android build 0.9.0
 
-- Black/gold Calls, Chats, Contacts and OFFLINE SERVER dashboard.
-- Bluetooth Low Energy nearby discovery and user-selected short display-name advertising while the screen is open.
-- Runtime Bluetooth permission flow and Android Bluetooth-enable prompt.
+- Black/gold Calls, Chats, Contacts, OFFLINE SERVER and Your Profile screens.
+- BLE nearby discovery and user-selected display-name advertising while the screen is open.
+- Your Profile stores a custom name and chosen ARIX ID using Android Keystore-backed local encryption.
 - Local ARIX ID contact book and encrypted device-local contact/message storage.
 - Android network diagnostics and local message persistence.
 
-**Offline Server limitation:** this milestone discovers nearby app devices using BLE. It does not yet implement invite/accept requests, peer-to-peer data transfer, offline message delivery, audio/video calls, or verified network E2EE. Device-local AES-GCM protects saved data at rest only. Internet calling, authenticated accounts and verified E2EE are not implemented or tested.
+**Limitations:** profile identity is not an authenticated or verified account and is not synced. BLE discovery does not yet implement invite/accept, peer-to-peer data transfer, offline chat or audio/video calls. Device-local encryption protects saved data at rest only; verified network E2EE and real internet calling are not implemented or tested.
