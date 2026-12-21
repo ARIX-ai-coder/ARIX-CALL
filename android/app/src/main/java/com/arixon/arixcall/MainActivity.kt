@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -128,8 +129,8 @@ private fun ArixCallApp() {
         networkStatus = describeNetwork(context)
         onDispose { manager.unregisterNetworkCallback(callback) }
     }
-    val tabs = listOf("Calls", "Chats", "Contacts")
-    val icons = listOf(Icons.Default.Call, Icons.Default.Chat, Icons.Default.Contacts)
+    val tabs = listOf("Calls", "Chats", "Contacts", "Offline")
+    val icons = listOf(Icons.Default.Call, Icons.Default.Chat, Icons.Default.Contacts, Icons.Default.Bluetooth)
 
     fun saveContacts() {
         val array = JSONArray()
@@ -176,13 +177,13 @@ private fun ArixCallApp() {
                     }
                 }
                 Spacer(Modifier.height(30.dp))
-                Text(when (selected) { 0 -> "Start a connection."; 1 -> "Your conversations."; else -> "Your people." },
+                Text(when (selected) { 0 -> "Start a connection."; 1 -> "Your conversations."; 2 -> "Your people."; else -> "Nearby connections." },
                     color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 Text(when (selected) {
                     0 -> "Create an invite code or prepare your device."
                     1 -> "Local messages saved on this device."
-                    else -> "Save ARIX IDs on this device."
+                    2 -> "Save ARIX IDs on this device."; else -> "Find nearby ARIX CALL devices without internet."
                 }, color = Muted, fontSize = 14.sp)
                 Spacer(Modifier.height(22.dp))
 
@@ -282,7 +283,7 @@ private fun ArixCallApp() {
                         }, enabled = draftMessage.trim().isNotEmpty(), modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Ink)) { Text("Save message") }
                     }
-                } else {
+                } else if (selected == 2) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("${contacts.size} saved ARIX ID(s)", color = Muted, fontSize = 12.sp)
                         Button(onClick = { newContactId = ""; contactError = ""; showAddContact = true },
@@ -315,6 +316,9 @@ private fun ArixCallApp() {
                             }
                         }
                     }
+                }
+                } else {
+                    OfflineServerScreen()
                 }
                 Spacer(Modifier.weight(1f))
                 Text("ARIXON • BUILDING CONNECTIONS", color = Color(0xFF666666), fontSize = 10.sp, letterSpacing = 1.2.sp)
