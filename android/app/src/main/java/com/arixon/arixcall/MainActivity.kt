@@ -9,6 +9,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import org.json.JSONArray
+import org.json.JSONObject
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,6 +45,7 @@ private val Muted = Color(0xFF999999)
 private const val CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 private const val PREFS = "arix_call_local"
 private const val CONTACTS_KEY = "saved_arix_ids"
+private const val MESSAGES_KEY = "local_chat_messages"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,10 +85,19 @@ private fun ArixCallApp() {
     var showAddContact by remember { mutableStateOf(false) }
     var newContactId by remember { mutableStateOf("") }
     var contactError by remember { mutableStateOf("") }
+    var draftMessage by remember { mutableStateOf("") }
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
     val contacts = remember {
         mutableStateListOf<String>().apply { addAll(prefs.getStringSet(CONTACTS_KEY, emptySet()).orEmpty().sorted()) }
+    }
+    val chatMessages = remember {
+        mutableStateListOf<String>().apply {
+            runCatching {
+                val array = JSONArray(prefs.getString(MESSAGES_KEY, "[]"))
+                for (i in 0 until array.length()) add(array.getString(i))
+            }
+        }
     }
     var micGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
@@ -113,6 +125,11 @@ private fun ArixCallApp() {
     val icons = listOf(Icons.Default.Call, Icons.Default.Chat, Icons.Default.Contacts)
 
     fun saveContacts() { prefs.edit().putStringSet(CONTACTS_KEY, contacts.toSet()).apply() }
+    fun saveMessages() {
+        val array = JSONArray()
+        chatMessages.forEach { array.put(it) }
+        prefs.edit().putString(MESSAGES_KEY, array.toString()).apply()
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(background = Ink, surface = Panel, primary = Gold, onBackground = Color.White, onSurface = Color.White)) {
         Scaffold(
@@ -149,7 +166,7 @@ private fun ArixCallApp() {
                 Spacer(Modifier.height(8.dp))
                 Text(when (selected) {
                     0 -> "Create an invite code or prepare your device."
-                    1 -> "Your messages will appear here when chat is connected."
+                    1 -> "Local messages saved on this device."
                     else -> "Save ARIX IDs on this device."
                 }, color = Muted, fontSize = 14.sp)
                 Spacer(Modifier.height(22.dp))
@@ -226,8 +243,29 @@ private fun ArixCallApp() {
                         }
                     }
                 } else if (selected == 1) {
-                    Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                        Text("Chat service is not connected yet.", color = Muted, modifier = Modifier.padding(20.dp), fontSize = 14.sp)
+                    Text("DEVICE-LOCAL CHAT", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Messages stay on this phone; they are not sent to contacts.", color = Muted, fontSize = 12.sp)
+                    Spacer(Modifier.height(12.dp))
+                    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(chatMessages) { message ->
+                            Surface(color = Panel, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text(message, color = Color.White, modifier = Modifier.padding(14.dp), fontSize = 14.sp)
+                            }
+                        }
+                    }
+                    OutlinedTextField(value = draftMessage, onValueChange = { draftMessage = it.take(2000) },
+                        modifier = Modifier.fillMaxWidth(), label = { Text("Write a local message") }, minLines = 2, maxLines = 4,
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Gold, focusedLabelColor = Gold, cursorColor = Gold))
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { chatMessages.clear(); saveMessages() }, enabled = chatMessages.isNotEmpty(),
+                            modifier = Modifier.weight(1f)) { Text("Clear") }
+                        Button(onClick = {
+                            val message = draftMessage.trim()
+                            if (message.isNotEmpty()) { chatMessages.add(message); saveMessages(); draftMessage = "" }
+                        }, enabled = draftMessage.trim().isNotEmpty(), modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Ink)) { Text("Save message") }
                     }
                 } else {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
