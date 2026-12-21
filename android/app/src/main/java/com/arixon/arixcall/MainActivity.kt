@@ -13,11 +13,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,6 +38,8 @@ private val Panel = Color(0xFF171717)
 private val Gold = Color(0xFFD8AE55)
 private val Muted = Color(0xFF999999)
 private const val CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+private const val PREFS = "arix_call_local"
+private const val CONTACTS_KEY = "saved_arix_ids"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,9 +50,7 @@ class MainActivity : ComponentActivity() {
 
 private fun createRoomCode(): String {
     val random = SecureRandom()
-    return buildString {
-        repeat(10) { append(CODE_CHARS[random.nextInt(CODE_CHARS.length)]) }
-    }
+    return buildString { repeat(10) { append(CODE_CHARS[random.nextInt(CODE_CHARS.length)]) } }
 }
 
 @Composable
@@ -55,21 +58,30 @@ private fun ArixCallApp() {
     var selected by remember { mutableIntStateOf(0) }
     var roomCode by remember { mutableStateOf("") }
     var joinCode by remember { mutableStateOf("") }
+    var showAddContact by remember { mutableStateOf(false) }
+    var newContactId by remember { mutableStateOf("") }
+    var contactError by remember { mutableStateOf("") }
     val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
+    val contacts = remember {
+        mutableStateListOf<String>().apply {
+            addAll(prefs.getStringSet(CONTACTS_KEY, emptySet()).orEmpty().sorted())
+        }
+    }
     var micGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
     }
     var cameraGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
-    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        micGranted = it
-    }
-    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        cameraGranted = it
-    }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { micGranted = it }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { cameraGranted = it }
     val tabs = listOf("Calls", "Chats", "Contacts")
     val icons = listOf(Icons.Default.Call, Icons.Default.Chat, Icons.Default.Contacts)
+
+    fun saveContacts() {
+        prefs.edit().putStringSet(CONTACTS_KEY, contacts.toSet()).apply()
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(
         background = Ink, surface = Panel, primary = Gold,
@@ -86,11 +98,9 @@ private fun ArixCallApp() {
                             icon = { Icon(icons[index], contentDescription = label) },
                             label = { Text(label) },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Gold,
-                                selectedTextColor = Gold,
+                                selectedIconColor = Gold, selectedTextColor = Gold,
                                 indicatorColor = Color(0xFF332817),
-                                unselectedIconColor = Muted,
-                                unselectedTextColor = Muted
+                                unselectedIconColor = Muted, unselectedTextColor = Muted
                             )
                         )
                     }
@@ -101,10 +111,7 @@ private fun ArixCallApp() {
                 modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 22.dp, vertical = 18.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier.size(42.dp).background(Gold, RoundedCornerShape(13.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    Box(Modifier.size(42.dp).background(Gold, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
                         Text("A", color = Ink, fontWeight = FontWeight.Black, fontSize = 24.sp)
                     }
                     Spacer(Modifier.width(12.dp))
@@ -115,7 +122,7 @@ private fun ArixCallApp() {
                 }
                 Spacer(Modifier.height(30.dp))
                 Text(
-                    when (selected) { 0 -> "Start a connection."; 1 -> "Your conversations."; else -> "People" },
+                    when (selected) { 0 -> "Start a connection."; 1 -> "Your conversations."; else -> "Your people." },
                     color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(8.dp))
@@ -123,67 +130,49 @@ private fun ArixCallApp() {
                     when (selected) {
                         0 -> "Create an invite code or prepare your device."
                         1 -> "Your messages will appear here when chat is connected."
-                        else -> "Your saved contacts will appear here."
-                    },
-                    color = Muted, fontSize = 14.sp
+                        else -> "Save ARIX IDs on this device."
+                    }, color = Muted, fontSize = 14.sp
                 )
                 Spacer(Modifier.height(22.dp))
+
                 if (selected == 0) {
-                    Surface(
-                        color = Panel,
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF383027), RoundedCornerShape(20.dp))
-                    ) {
+                    Surface(color = Panel, shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF383027), RoundedCornerShape(20.dp))) {
                         Column(Modifier.padding(18.dp)) {
                             Text("NEW CALL ROOM", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(12.dp))
-                            Button(
-                                onClick = { roomCode = createRoomCode() },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Ink)
-                            ) { Text("Generate invite code", fontWeight = FontWeight.Bold) }
+                            Button(onClick = { roomCode = createRoomCode() }, modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Ink)) {
+                                Text("Generate invite code", fontWeight = FontWeight.Bold)
+                            }
                             if (roomCode.isNotEmpty()) {
                                 Spacer(Modifier.height(12.dp))
                                 Text("ROOM CODE", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
                                 Text(roomCode, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                                OutlinedButton(
-                                    onClick = {
-                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        clipboard.setPrimaryClip(ClipData.newPlainText("ARIX CALL room code", roomCode))
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("Copy room code") }
+                                OutlinedButton(onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("ARIX CALL room code", roomCode))
+                                }, modifier = Modifier.fillMaxWidth()) { Text("Copy room code") }
                             }
                             Spacer(Modifier.height(18.dp))
                             HorizontalDivider(color = Color(0xFF383027))
                             Spacer(Modifier.height(16.dp))
                             Text("JOIN A ROOM", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = joinCode,
-                                onValueChange = { joinCode = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(10) },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Enter 10-character room code") },
-                                singleLine = true,
-                                colors = OutlinedTextFieldDefaults.colors(
+                            OutlinedTextField(value = joinCode,
+                                onValueChange = { joinCode = it.uppercase().filter(Char::isLetterOrDigit).take(10) },
+                                modifier = Modifier.fillMaxWidth(), label = { Text("Enter 10-character room code") },
+                                singleLine = true, colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = Gold, focusedLabelColor = Gold,
-                                    cursorColor = Gold, unfocusedBorderColor = Color(0xFF555555)
-                                )
-                            )
+                                    cursorColor = Gold, unfocusedBorderColor = Color(0xFF555555)))
                             Spacer(Modifier.height(8.dp))
-                            OutlinedButton(
-                                onClick = { },
-                                enabled = joinCode.length == 10,
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("Join room — server setup pending") }
+                            OutlinedButton(onClick = { }, enabled = joinCode.length == 10,
+                                modifier = Modifier.fillMaxWidth()) { Text("Join room — server setup pending") }
                         }
                     }
                     Spacer(Modifier.height(14.dp))
-                    Surface(
-                        color = Panel,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF383027), RoundedCornerShape(18.dp))
-                    ) {
+                    Surface(color = Panel, shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF383027), RoundedCornerShape(18.dp))) {
                         Column(Modifier.padding(16.dp)) {
                             Text("DEVICE PERMISSIONS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(10.dp))
@@ -205,21 +194,86 @@ private fun ArixCallApp() {
                                     Text(if (cameraGranted) "Allowed" else "Enable")
                                 }
                             }
-                            Spacer(Modifier.height(6.dp))
-                            Text("Permissions only allow future media access. Audio/video calling is not connected in this build.", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                            Text("Permissions prepare the device; live calling is not connected yet.", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
                         }
                     }
-                } else {
+                } else if (selected == 1) {
                     Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            if (selected == 1) "Chat service is not connected yet." else "Contact management is coming in a future build.",
-                            color = Muted, modifier = Modifier.padding(20.dp), fontSize = 14.sp
-                        )
+                        Text("Chat service is not connected yet.", color = Muted, modifier = Modifier.padding(20.dp), fontSize = 14.sp)
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${contacts.size} saved ARIX ID(s)", color = Muted, fontSize = 12.sp)
+                        Button(onClick = { newContactId = ""; contactError = ""; showAddContact = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Ink)) {
+                            Text("Add contact")
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (contacts.isEmpty()) {
+                        Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(20.dp)) {
+                                Text("No contacts saved", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.height(5.dp))
+                                Text("Add an ARIX ID to keep it on this device.", color = Muted, fontSize = 13.sp)
+                            }
+                        }
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(contacts, key = { it }) { id ->
+                                Surface(color = Panel, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Row(Modifier.padding(start = 15.dp, end = 5.dp, top = 7.dp, bottom = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(38.dp).background(Color(0xFF332817), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                                            Text("A", color = Gold, fontWeight = FontWeight.Bold)
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(id, color = Color.White, modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                                        IconButton(onClick = { contacts.remove(id); saveContacts() }) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Delete contact", tint = Muted)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.weight(1f))
                 Text("ARIXON • BUILDING CONNECTIONS", color = Color(0xFF666666), fontSize = 10.sp, letterSpacing = 1.2.sp)
             }
+        }
+
+        if (showAddContact) {
+            AlertDialog(
+                onDismissRequest = { showAddContact = false },
+                containerColor = Panel,
+                title = { Text("Add ARIX contact", color = Color.White) },
+                text = {
+                    Column {
+                        Text("Enter the person's ARIX ID.", color = Muted, fontSize = 13.sp)
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(value = newContactId,
+                            onValueChange = { newContactId = it.trim().filter { ch -> ch.isLetterOrDigit() || ch in "._-" }.take(40); contactError = "" },
+                            label = { Text("ARIX ID") }, singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Gold, focusedLabelColor = Gold, cursorColor = Gold))
+                        if (contactError.isNotEmpty()) {
+                            Spacer(Modifier.height(5.dp))
+                            Text(contactError, color = Color(0xFFFF8A80), fontSize = 12.sp)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val id = newContactId.trim()
+                        when {
+                            id.length < 3 -> contactError = "ARIX ID must be at least 3 characters."
+                            contacts.any { it.equals(id, ignoreCase = true) } -> contactError = "This contact is already saved."
+                            else -> { contacts.add(id); contacts.sort(); saveContacts(); showAddContact = false }
+                        }
+                    }) { Text("Save", color = Gold) }
+                },
+                dismissButton = { TextButton(onClick = { showAddContact = false }) { Text("Cancel", color = Muted) } }
+            )
         }
     }
 }

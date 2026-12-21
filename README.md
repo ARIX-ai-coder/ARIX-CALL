@@ -2,15 +2,15 @@
 
 Android Kotlin + Jetpack Compose app foundation and FastAPI WebSocket signaling prototype.
 
-## Current Android build: 0.3.0
+## Current Android build: 0.4.0
 
 - Black/gold Calls, Chats and Contacts navigation.
 - Local 10-character invite-code generation and copy action.
-- Room-code entry UI; joining remains disabled until authenticated signaling is connected.
-- User-initiated Android microphone and camera permission requests.
-- Permission state is shown in the Calls screen.
+- User-initiated microphone and camera permission requests.
+- Local ARIX ID contact book: add, duplicate validation, list and delete.
+- Contacts are stored on the device using private app preferences.
 
-**Important:** Camera/microphone permission is not media capture. WebRTC audio/video, authenticated accounts, ticket issuance, connected room joining, persistent chat, LAN discovery, incoming-call notifications, secure chat and verified end-to-end encryption are not implemented and tested. Do not use this build for private conversations or real credentials.
+**Important:** Local contacts are not verified ARIX accounts. WebRTC audio/video, authenticated accounts, ticket issuance, connected room joining, persistent/network chat, LAN discovery, incoming-call notifications, secure chat and verified end-to-end encryption are not implemented and tested. Do not use this build for private conversations or real credentials.
 
 ## Signaling deployment
 
