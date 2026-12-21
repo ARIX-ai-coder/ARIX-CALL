@@ -1,15 +1,18 @@
 package com.arixon.arixcall
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
@@ -24,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import java.security.SecureRandom
 
 private val Ink = Color(0xFF090909)
@@ -52,6 +56,18 @@ private fun ArixCallApp() {
     var roomCode by remember { mutableStateOf("") }
     var joinCode by remember { mutableStateOf("") }
     val context = LocalContext.current
+    var micGranted by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+    }
+    var cameraGranted by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        micGranted = it
+    }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        cameraGranted = it
+    }
     val tabs = listOf("Calls", "Chats", "Contacts")
     val icons = listOf(Icons.Default.Call, Icons.Default.Chat, Icons.Default.Contacts)
 
@@ -99,13 +115,13 @@ private fun ArixCallApp() {
                 }
                 Spacer(Modifier.height(30.dp))
                 Text(
-                    when (selected) { 0 -> "Start a connection."; 1 -> "Your conversations."; else -> "People"; },
+                    when (selected) { 0 -> "Start a connection."; 1 -> "Your conversations."; else -> "People" },
                     color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     when (selected) {
-                        0 -> "Create an invite code or enter one to join."
+                        0 -> "Create an invite code or prepare your device."
                         1 -> "Your messages will appear here when chat is connected."
                         else -> "Your saved contacts will appear here."
                     },
@@ -163,10 +179,36 @@ private fun ArixCallApp() {
                         }
                     }
                     Spacer(Modifier.height(14.dp))
-                    Text(
-                        "Invite codes are generated on this device only. Live audio/video calling is not connected yet; room joining will be enabled after the signaling service and secure ticket flow are deployed.",
-                        color = Muted, fontSize = 12.sp, lineHeight = 18.sp
-                    )
+                    Surface(
+                        color = Panel,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF383027), RoundedCornerShape(18.dp))
+                    ) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("DEVICE PERMISSIONS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(10.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Microphone", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                    Text(if (micGranted) "Permission granted" else "Permission not granted", color = Muted, fontSize = 12.sp)
+                                }
+                                OutlinedButton(onClick = { if (!micGranted) micPermission.launch(Manifest.permission.RECORD_AUDIO) }) {
+                                    Text(if (micGranted) "Allowed" else "Enable")
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Camera", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                    Text(if (cameraGranted) "Permission granted" else "Permission not granted", color = Muted, fontSize = 12.sp)
+                                }
+                                OutlinedButton(onClick = { if (!cameraGranted) cameraPermission.launch(Manifest.permission.CAMERA) }) {
+                                    Text(if (cameraGranted) "Allowed" else "Enable")
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text("Permissions only allow future media access. Audio/video calling is not connected in this build.", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                        }
+                    }
                 } else {
                     Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                         Text(
