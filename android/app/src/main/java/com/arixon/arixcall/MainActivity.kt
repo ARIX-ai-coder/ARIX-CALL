@@ -259,30 +259,7 @@ private fun ArixCallApp() {
                         }
                     }
                 } else if (selected == 1) {
-                    Text("DEVICE-LOCAL CHAT", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(8.dp))
-                    Text("Messages stay on this phone; they are not sent to contacts.", color = Muted, fontSize = 12.sp)
-                    Spacer(Modifier.height(12.dp))
-                    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(chatMessages) { message ->
-                            Surface(color = Panel, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                                Text(message, color = Color.White, modifier = Modifier.padding(14.dp), fontSize = 14.sp)
-                            }
-                        }
-                    }
-                    OutlinedTextField(value = draftMessage, onValueChange = { draftMessage = it.take(2000) },
-                        modifier = Modifier.fillMaxWidth(), label = { Text("Write a local message") }, minLines = 2, maxLines = 4,
-                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Gold, focusedLabelColor = Gold, cursorColor = Gold))
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = { chatMessages.clear(); saveMessages() }, enabled = chatMessages.isNotEmpty(),
-                            modifier = Modifier.weight(1f)) { Text("Clear") }
-                        Button(onClick = {
-                            val message = draftMessage.trim()
-                            if (message.isNotEmpty()) { chatMessages.add(message); saveMessages(); draftMessage = "" }
-                        }, enabled = draftMessage.trim().isNotEmpty(), modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Ink)) { Text("Save message") }
-                    }
+                    ChatScreen(modifier = Modifier.weight(1f))
                 } else if (selected == 2) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("${contacts.size} saved ARIX ID(s)", color = Muted, fontSize = 12.sp)
@@ -321,7 +298,7 @@ private fun ArixCallApp() {
                 } else {
                     YourProfileScreen()
                 }
-                Spacer(Modifier.weight(1f))
+                if (selected != 1) Spacer(Modifier.weight(1f))
                 Text("ARIXON • BUILDING CONNECTIONS", color = Color(0xFF666666), fontSize = 10.sp, letterSpacing = 1.2.sp)
             }
         }

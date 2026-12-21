@@ -40,6 +40,12 @@ def init_db():
         con.execute("""CREATE TABLE IF NOT EXISTS messages(
           id TEXT PRIMARY KEY, room TEXT NOT NULL, sender TEXT NOT NULL,
           ciphertext TEXT NOT NULL, created_at INTEGER NOT NULL)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS conversations(
+          room TEXT PRIMARY KEY, user_a TEXT NOT NULL, user_b TEXT NOT NULL,
+          created_at INTEGER NOT NULL)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS chat_messages(
+          id TEXT PRIMARY KEY, room TEXT NOT NULL, sender TEXT NOT NULL,
+          body TEXT NOT NULL, created_at INTEGER NOT NULL)""")
 
 def b64e(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
@@ -99,6 +105,9 @@ class EncryptedMessage(BaseModel):
     room: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     ciphertext: str = Field(min_length=16, max_length=12000)
 
+class OpenChat(BaseModel):
+    peer_arix_id: str = Field(min_length=3, max_length=40, pattern=r"^[A-Za-z0-9._-]+$")
+
 @app.get("/health")
 def health():
     return {"service": "arix-call-api", "status": "ok", "version": "0.3.0"}
@@ -157,6 +166,38 @@ def valid_ticket(room: str, ticket: str) -> str | None:
 @app.post("/rooms/ticket")
 def room_ticket(data: RoomRequest, user=Depends(current_user)):
     return {"room": data.room, "ticket": make_ticket(data.room, user["id"]), "expires_in": TOKEN_TTL}
+
+@app.post("/chats/open")
+def open_chat(data: OpenChat, user=Depends(current_user)):
+    peer_id = data.peer_arix_id.lower()
+    with db() as con:
+        peer = con.execute("SELECT id, arix_id, display_name FROM users WHERE arix_id=?", (peer_id,)).fetchone()
+        if peer is None:
+            raise HTTPException(404, "ARIX ID not found")
+        if peer["id"] == user["id"]:
+            raise HTTPException(400, "You cannot start a chat with your own ARIX ID")
+        members = sorted([user["id"], peer["id"]])
+        room = "dm_" + hashlib.sha256("|".join(members).encode()).hexdigest()[:40]
+        con.execute("INSERT OR IGNORE INTO conversations(room,user_a,user_b,created_at) VALUES(?,?,?,?)",
+                    (room, members[0], members[1], int(time.time())))
+    return {"room": room, "peer": {"arix_id": peer["arix_id"], "display_name": peer["display_name"]}}
+
+def require_chat_member(room: str, user_id: str):
+    with db() as con:
+        row = con.execute("SELECT room FROM conversations WHERE room=? AND (user_a=? OR user_b=?)",
+                          (room, user_id, user_id)).fetchone()
+    if row is None:
+        raise HTTPException(403, "You are not a member of this conversation")
+
+@app.get("/chats/{room}/messages")
+def chat_history(room: str, user=Depends(current_user), limit: int = 100):
+    require_chat_member(room, user["id"])
+    with db() as con:
+        rows = con.execute("""SELECT m.id,u.arix_id AS sender,m.body AS text,m.created_at
+                              FROM chat_messages m JOIN users u ON u.id=m.sender
+                              WHERE m.room=? ORDER BY m.created_at ASC LIMIT ?""",
+                           (room, max(1, min(limit, 200)))).fetchall()
+    return {"messages": [dict(row) for row in rows]}
 
 @app.post("/messages")
 def send_message(data: EncryptedMessage, user=Depends(current_user)):
@@ -244,6 +285,14 @@ async def chat_socket(websocket: WebSocket, room: str):
     if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", room):
         await websocket.close(code=1008)
         return
+    try:
+        require_chat_member(room, user_id)
+    except HTTPException:
+        await websocket.close(code=1008, reason="Not a conversation member")
+        return
+    with db() as con:
+        account = con.execute("SELECT arix_id FROM users WHERE id=?", (user_id,)).fetchone()
+    sender_arix_id = account["arix_id"] if account else user_id
     await websocket.accept()
     async with chat_locks[room]:
         chat_rooms[room].add(websocket)
@@ -254,17 +303,18 @@ async def chat_socket(websocket: WebSocket, room: str):
                 continue
             try:
                 data = json.loads(raw)
-                ciphertext = data["ciphertext"]
-                if not isinstance(ciphertext, str) or len(ciphertext) < 16:
+                body = data["text"]
+                if not isinstance(body, str) or not body.strip() or len(body) > 4000:
                     continue
+                body = body.strip()
             except Exception:
                 continue
             msg_id = secrets.token_urlsafe(16)
             now = int(time.time())
             with db() as con:
-                con.execute("INSERT INTO messages VALUES(?,?,?,?,?)", (msg_id, room, user_id, ciphertext, now))
-            packet = json.dumps({"type":"message","id":msg_id,"sender":user_id,
-                                 "ciphertext":ciphertext,"created_at":now,"status":"stored"})
+                con.execute("INSERT INTO chat_messages VALUES(?,?,?,?,?)", (msg_id, room, user_id, body, now))
+            packet = json.dumps({"type":"message","id":msg_id,"sender":sender_arix_id,
+                                 "text":body,"created_at":now,"status":"stored"})
             async with chat_locks[room]:
                 peers = [p for p in chat_rooms[room] if p is not websocket]
             for peer in peers:
