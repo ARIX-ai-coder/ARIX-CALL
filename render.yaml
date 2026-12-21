@@ -18,3 +18,5 @@ services:
         generateValue: true
       - key: ARIX_SIGNALING_SECRET
         generateValue: true
+      - key: ARIX_DB_PATH
+        value: /tmp/arix_call.db
