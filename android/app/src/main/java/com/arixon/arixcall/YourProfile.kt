@@ -11,43 +11,127 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+
+private val ProfileGold = Color(0xFFD8AE55)
+private val ProfilePanel = Color(0xFF171717)
+private val ProfileMuted = Color(0xFF999999)
 
 @Composable
 internal fun YourProfileScreen() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("arix_call_local", Context.MODE_PRIVATE) }
+    val scope = rememberCoroutineScope()
     val stored = remember { LocalVault.decrypt(context, prefs.getString("user_profile_encrypted", null)) }
     val initial = remember { runCatching { JSONObject(stored ?: "{}") }.getOrNull() }
+    val accountData = remember { LocalVault.decrypt(context, prefs.getString("arix_account_encrypted", null)) }
+    val account = remember { runCatching { JSONObject(accountData ?: "{}") }.getOrNull() }
     var arixId by remember { mutableStateOf(initial?.optString("arixId", "") ?: "") }
     var customName by remember { mutableStateOf(initial?.optString("customName", "") ?: "") }
-    var message by remember { mutableStateOf("Your profile is saved on this device.") }
+    var apiUrl by remember { mutableStateOf(prefs.getString("arix_api_url", "") ?: "") }
+    var password by remember { mutableStateOf("") }
+    var token by remember { mutableStateOf(account?.optString("token", "") ?: "") }
+    var signedInId by remember { mutableStateOf(account?.optString("arixId", "") ?: "") }
+    var signedInName by remember { mutableStateOf(account?.optString("displayName", "") ?: "") }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Connect to the ARIX CALL account service.") }
+
+    fun saveAccount(accessToken: String, id: String, name: String) {
+        val encrypted = LocalVault.encrypt(context, JSONObject()
+            .put("token", accessToken).put("arixId", id).put("displayName", name).toString())
+        if (encrypted != null) {
+            prefs.edit().putString("arix_account_encrypted", encrypted).apply()
+            token = accessToken
+            signedInId = id
+            signedInName = name
+            arixId = id
+            customName = name
+        } else status = "Could not securely save account session."
+    }
+
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Surface(color = Color(0xFF171717), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("YOUR PROFILE", color = Color(0xFFD8AE55), fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                Text("Set your ARIX identity", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("Your custom name is your display name. ARIX ID is your chosen identifier; this does not register or verify an account.", color = Color(0xFF999999), fontSize = 12.sp)
-                OutlinedTextField(value = arixId, onValueChange = { value -> arixId = value.filter { it.isLetterOrDigit() || it == '.' || it == '_' || it == '-' }.take(40) }, label = { Text("Your ARIX ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = customName, onValueChange = { customName = it.take(32) }, label = { Text("Custom name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Button(onClick = {
-                    val id = arixId.trim()
-                    val name = customName.trim()
-                    if (id.length < 3 || name.isBlank()) message = "Enter an ARIX ID (at least 3 characters) and custom name."
-                    else {
-                        val json = JSONObject().put("arixId", id).put("customName", name).toString()
-                        val encrypted = LocalVault.encrypt(context, json)
-                        if (encrypted != null) {
-                            prefs.edit().putString("user_profile_encrypted", encrypted).apply()
-                            arixId = id
-                            customName = name
-                            message = "Profile saved securely on this device."
-                        } else message = "Could not encrypt profile. Please try again."
+        Surface(color = ProfilePanel, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                Text("YOUR PROFILE", color = ProfileGold, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text("ARIX identity", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                OutlinedTextField(value = apiUrl, onValueChange = { apiUrl = it.trim() }, label = { Text("Render API URL (https://...)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedButton(onClick = {
+                    prefs.edit().putString("arix_api_url", apiUrl.trim().trimEnd('/')).apply()
+                    busy = true
+                    status = "Checking ARIX service..."
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { ArixApi.request(apiUrl, "/health", "GET") }
+                        }
+                        busy = false
+                        status = result.fold(
+                            { "Connected: ${it.optString("service", "ARIX CALL")} • ${it.optString("status", "ok")}" },
+                            { "Connection failed: ${it.message ?: "Check the API URL."}" }
+                        )
                     }
-                }, modifier = Modifier.fillMaxWidth()) { Text("Save Profile") }
-                Text(message, color = Color(0xFFBBBBBB), fontSize = 12.sp)
+                }, enabled = !busy && apiUrl.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Check server connection") }
+
+                HorizontalDivider(color = Color(0xFF383027))
+                if (token.isNotBlank()) {
+                    Text("ACCOUNT CONNECTED", color = ProfileGold, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 1.5.sp)
+                    Text(signedInName, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text("@$signedInId", color = ProfileGold, fontSize = 14.sp)
+                    Text("Signed-in session is encrypted at rest on this device.", color = ProfileMuted, fontSize = 12.sp)
+                    OutlinedButton(onClick = {
+                        prefs.edit().remove("arix_account_encrypted").apply()
+                        token = ""; signedInId = ""; signedInName = ""; password = ""
+                        status = "Signed out on this device."
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Sign out") }
+                } else {
+                    Text("CREATE / SIGN IN", color = ProfileGold, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 1.5.sp)
+                    OutlinedTextField(value = arixId, onValueChange = { arixId = it.filter { ch -> ch.isLetterOrDigit() || ch in "._-" }.take(40) }, label = { Text("ARIX ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = customName, onValueChange = { customName = it.take(32) }, label = { Text("Display name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = password, onValueChange = { password = it.take(128) }, label = { Text("Password (minimum 10 characters)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Use a unique password. This account service does not yet provide password recovery or multi-factor verification.", color = ProfileMuted, fontSize = 11.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = {
+                            busy = true; status = "Creating ARIX account..."
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        ArixApi.request(apiUrl, "/auth/register", "POST",
+                                            JSONObject().put("arix_id", arixId.trim()).put("display_name", customName.trim()).put("password", password))
+                                    }
+                                }
+                                busy = false
+                                result.fold({ response ->
+                                    val user = response.optJSONObject("user") ?: JSONObject()
+                                    saveAccount(response.optString("access_token"), user.optString("arix_id"), user.optString("display_name"))
+                                    password = ""; status = "ARIX account created and signed in."
+                                }, { status = "Registration failed: ${it.message ?: "Please check details."}" })
+                            }
+                        }, enabled = !busy && apiUrl.isNotBlank() && arixId.trim().length >= 3 && customName.isNotBlank() && password.length >= 10,
+                            modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = ProfileGold, contentColor = Color(0xFF090909))) { Text("Register") }
+                        OutlinedButton(onClick = {
+                            busy = true; status = "Signing in..."
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    runCatching { ArixApi.request(apiUrl, "/auth/login", "POST",
+                                        JSONObject().put("arix_id", arixId.trim()).put("password", password)) }
+                                }
+                                busy = false
+                                result.fold({ response ->
+                                    val user = response.optJSONObject("user") ?: JSONObject()
+                                    saveAccount(response.optString("access_token"), user.optString("arix_id"), user.optString("display_name"))
+                                    password = ""; status = "Signed in to ARIX CALL."
+                                }, { status = "Login failed: ${it.message ?: "Please check details."}" })
+                            }
+                        }, enabled = !busy && apiUrl.isNotBlank() && arixId.trim().length >= 3 && password.length >= 10,
+                            modifier = Modifier.weight(1f)) { Text("Login") }
+                    }
+                }
+                if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = ProfileGold)
+                Text(status, color = Color(0xFFBBBBBB), fontSize = 12.sp)
             }
         }
-        Text("Profile storage is device-local and encrypted at rest. It is not synced to an ARIX account or other phones yet.", color = Color(0xFF999999), fontSize = 11.sp)
+        Text("The ARIX ID and session are now designed to use the online account API. Existing custom profile data remains stored locally. Account login does not yet mean calling or chat is connected.", color = ProfileMuted, fontSize = 11.sp)
     }
 }
