@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: arix-call-signaling
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: MAX_ROOM_PEERS
+        value: "2"
+      - key: TOKEN_TTL_SECONDS
+        value: "600"
+      - key: ARIX_SIGNALING_SECRET
+        sync: false

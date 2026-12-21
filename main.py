@@ -1,35 +1,59 @@
 import asyncio
+import hashlib
+import hmac
 import json
 import os
 import re
+import time
 from collections import defaultdict
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.middleware.cors import CORSMiddleware
 
-app = FastAPI(title="ARIX CALL Signaling", version="0.1.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],  # Restrict to the official ARIX CALL origins before deployment.
-    allow_credentials=False,
-    allow_methods=["GET"],
-    allow_headers=["*"],
-)
+app = FastAPI(title="ARIX CALL Signaling", version="0.2.0")
 
 MAX_ROOM_PEERS = int(os.getenv("MAX_ROOM_PEERS", "2"))
+TOKEN_TTL_SECONDS = int(os.getenv("TOKEN_TTL_SECONDS", "600"))
+SIGNALING_SECRET = os.getenv("ARIX_SIGNALING_SECRET", "")
 rooms: dict[str, set[WebSocket]] = defaultdict(set)
 locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
+
 @app.get("/health")
 async def health():
-    return {"service": "arix-call-signaling", "status": "ok", "version": "0.1.0"}
+    # Do not expose secrets, room names, or connected-user details here.
+    return {"service": "arix-call-signaling", "status": "ok", "version": "0.2.0"}
+
 
 def valid_room(room: str) -> bool:
     return bool(re.fullmatch(r"[A-Za-z0-9_-]{8,64}", room))
+
+
+def valid_ticket(room: str, ticket: str) -> bool:
+    """Validate room:expiry:hex-HMAC tickets minted by a trusted auth service."""
+    if not SIGNALING_SECRET or len(SIGNALING_SECRET) < 32:
+        return False
+    try:
+        ticket_room, expiry_text, supplied_sig = ticket.split(":", 2)
+        expiry = int(expiry_text)
+    except (ValueError, TypeError):
+        return False
+
+    now = int(time.time())
+    if ticket_room != room or expiry < now or expiry > now + TOKEN_TTL_SECONDS:
+        return False
+    message = f"{ticket_room}:{expiry}".encode("utf-8")
+    expected_sig = hmac.new(
+        SIGNALING_SECRET.encode("utf-8"), message, hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(expected_sig, supplied_sig)
+
 
 @app.websocket("/ws/{room}")
 async def signaling(websocket: WebSocket, room: str):
     if not valid_room(room):
         await websocket.close(code=1008, reason="Invalid room code")
+        return
+    if not valid_ticket(room, websocket.query_params.get("ticket", "")):
+        await websocket.close(code=1008, reason="Authentication required")
         return
 
     await websocket.accept()
@@ -59,9 +83,9 @@ async def signaling(websocket: WebSocket, room: str):
                 await websocket.send_json({"type": "error", "message": "Invalid JSON"})
                 continue
 
-            # Relay only the WebRTC signaling envelope. Never trust this unauthenticated
-            # development endpoint for identity, authorization, or production E2EE.
-            if payload.get("type") not in {"offer", "answer", "ice", "hangup", "ping"}:
+            if not isinstance(payload, dict) or payload.get("type") not in {
+                "offer", "answer", "ice", "hangup", "ping"
+            }:
                 await websocket.send_json({"type": "error", "message": "Unsupported message type"})
                 continue
 
