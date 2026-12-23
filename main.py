@@ -41,6 +41,10 @@ def init_db():
         if "uid" not in columns:
             con.execute("ALTER TABLE users ADD COLUMN uid TEXT")
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_uid ON users(uid)")
+        if "dob" not in columns:
+            con.execute("ALTER TABLE users ADD COLUMN dob TEXT NOT NULL DEFAULT ''")
+        if "gender" not in columns:
+            con.execute("ALTER TABLE users ADD COLUMN gender TEXT NOT NULL DEFAULT ''")
         for row in con.execute("SELECT id FROM users WHERE uid IS NULL OR uid=''").fetchall():
             while True:
                 uid = f"{secrets.randbelow(10**10):010d}"
@@ -100,15 +104,15 @@ def current_user(authorization: str | None = Header(default=None)) -> dict[str, 
         raise HTTPException(401, "Bearer token required")
     user_id = verify_token(authorization[7:])
     with db() as con:
-        row = con.execute("SELECT id, uid, arix_id, display_name, created_at FROM users WHERE id=?", (user_id,)).fetchone()
+        row = con.execute("SELECT id, uid, arix_id, display_name, dob, gender, created_at FROM users WHERE id=?", (user_id,)).fetchone()
     if row is None:
         raise HTTPException(401, "Account not found")
     return dict(row)
 
 class Register(BaseModel):
-    arix_id: str = Field(min_length=3, max_length=40, pattern=r"^[A-Za-z0-9._-]+$")
-    display_name: str = Field(min_length=1, max_length=32)
-    password: str = Field(min_length=10, max_length=128)
+    display_name: str = Field(min_length=2, max_length=32)
+    dob: str = Field(min_length=10, max_length=10, pattern=r"^\\d{4}-\\d{2}-\\d{2}$")
+    gender: str = Field(pattern=r"^(Male|Female|Other|Prefer not to say)$")
 
 class Login(BaseModel):
     arix_id: str = Field(min_length=3, max_length=40)
@@ -136,22 +140,37 @@ def health():
 
 @app.post("/auth/register")
 def register(data: Register):
-    salt = secrets.token_bytes(16)
+    from datetime import date
+    try:
+        birth_date = date.fromisoformat(data.dob)
+        if birth_date > date.today():
+            raise ValueError()
+    except ValueError:
+        raise HTTPException(400, "Enter a valid date of birth")
+    display_name = data.display_name.strip()
+    if not display_name:
+        raise HTTPException(400, "Name is required")
     user_id = secrets.token_urlsafe(18)
-    arix_id = data.arix_id.lower()
+    # Legacy login columns remain populated for existing database compatibility.
+    # New accounts authenticate through the device-stored session token.
+    salt = secrets.token_bytes(16)
+    generated_password = secrets.token_urlsafe(48)
     with db() as con:
-        try:
-            while True:
-                uid = f"{secrets.randbelow(10**10):010d}"
-                if con.execute("SELECT 1 FROM users WHERE uid=?", (uid,)).fetchone() is None:
-                    break
-            con.execute("INSERT INTO users(id,arix_id,display_name,salt,password_hash,created_at,uid) VALUES(?,?,?,?,?,?,?)",
-                (user_id, arix_id, data.display_name.strip(), b64e(salt),
-                 password_hash(data.password, salt), int(time.time()), uid))
-        except sqlite3.IntegrityError:
-            raise HTTPException(409, "ARIX ID already registered")
+        for _ in range(10):
+            uid = f"{secrets.randbelow(10**10):010d}"
+            arix_id = "uid" + uid
+            try:
+                con.execute("INSERT INTO users(id,arix_id,display_name,salt,password_hash,created_at,uid,dob,gender) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (user_id, arix_id, display_name, b64e(salt),
+                     password_hash(generated_password, salt), int(time.time()), uid, data.dob, data.gender))
+                break
+            except sqlite3.IntegrityError:
+                continue
+        else:
+            raise HTTPException(503, "Could not generate a unique UID. Please try again.")
     return {"access_token": issue_token(user_id), "token_type": "bearer",
-            "user": {"id": user_id, "uid": uid, "arix_id": arix_id, "display_name": data.display_name.strip()}}
+            "user": {"id": user_id, "uid": uid, "display_name": display_name,
+                     "dob": data.dob, "gender": data.gender}}
 
 @app.post("/auth/login")
 def login(data: Login):
@@ -163,7 +182,8 @@ def login(data: Login):
     if not hmac.compare_digest(password_hash(data.password, salt), row["password_hash"]):
         raise HTTPException(401, "Invalid ARIX ID or password")
     return {"access_token": issue_token(row["id"]), "token_type": "bearer",
-            "user": {"id": row["id"], "uid": row["uid"], "arix_id": row["arix_id"], "display_name": row["display_name"]}}
+            "user": {"id": row["id"], "uid": row["uid"], "arix_id": row["arix_id"], "display_name": row["display_name"],
+                     "dob": row["dob"] if "dob" in row.keys() else "", "gender": row["gender"] if "gender" in row.keys() else ""}}
 
 @app.get("/auth/me")
 def me(user=Depends(current_user)):
