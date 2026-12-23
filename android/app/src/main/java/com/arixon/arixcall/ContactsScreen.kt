@@ -1,6 +1,8 @@
 package com.arixon.arixcall
 
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -59,7 +61,7 @@ internal fun ContactsScreen(modifier:Modifier=Modifier) {
         } else {
             Text("ADD CONTACT BY UID",color=Color(0xFFD8AE55),fontWeight=FontWeight.Bold,fontSize=12.sp,letterSpacing=1.4.sp)
             OutlinedTextField(value=query,onValueChange={query=it.filter(Char::isDigit).take(10);found=null},
-                modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Enter 10-digit UID")})
+                modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("10-digit ARIX UID")},placeholder={Text("e.g. 0123456789")})
             Button(onClick={
                 busy=true; status="Searching..."; found=null
                 scope.launch {
@@ -72,21 +74,54 @@ internal fun ContactsScreen(modifier:Modifier=Modifier) {
                     },{ status=it.message ?: "User not found." })
                 }
             },enabled=!busy && query.length==10,modifier=Modifier.fillMaxWidth(),
-                colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFD8AE55),contentColor=Color(0xFF090909))) { Text("Search UID") }
+                colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFD8AE55),contentColor=Color(0xFF090909))) { Text("Find ARIX User") }
             found?.let { person ->
-                Surface(color=Color(0xFF171717),shape=RoundedCornerShape(15.dp),modifier=Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                        Text(person.name,color=Color.White,fontWeight=FontWeight.Bold,fontSize=18.sp)
-                        Text("UID: ${person.uid}",color=Color(0xFFD8AE55),fontSize=13.sp)
+                Surface(color=Color(0xFF171717),shape=RoundedCornerShape(18.dp),
+                    modifier=Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(11.dp)) {
+                        Text("ARIX USER FOUND",color=Color(0xFFD8AE55),fontWeight=FontWeight.Bold,
+                            fontSize=11.sp,letterSpacing=1.5.sp)
+                        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                            Surface(color=Color(0xFF332817),shape=RoundedCornerShape(50),modifier=Modifier.size(52.dp)) {
+                                Box(contentAlignment=androidx.compose.ui.Alignment.Center) {
+                                    Text(person.name.trim().take(1).uppercase(),color=Color(0xFFD8AE55),
+                                        fontWeight=FontWeight.Bold,fontSize=22.sp)
+                                }
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(person.name,color=Color.White,fontWeight=FontWeight.Bold,fontSize=18.sp)
+                                Text("ARIX CALL member",color=Color(0xFF999999),fontSize=12.sp)
+                            }
+                        }
+                        Surface(color=Color(0xFF101010),shape=RoundedCornerShape(10.dp),modifier=Modifier.fillMaxWidth()) {
+                            Row(Modifier.padding(horizontal=12.dp,vertical=10.dp),
+                                verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("10-DIGIT UID",color=Color(0xFF999999),fontSize=10.sp,letterSpacing=1.sp)
+                                    Text(person.uid,color=Color(0xFFD8AE55),fontWeight=FontWeight.Bold,fontSize=18.sp)
+                                }
+                                TextButton(onClick={
+                                    val clipboard=context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("ARIX UID",person.uid))
+                                    status="UID copied."
+                                }) { Text("Copy UID",color=Color(0xFFD8AE55)) }
+                            }
+                        }
                         Button(onClick={
                             busy=true
                             scope.launch {
                                 val result=withContext(Dispatchers.IO) { runCatching { ArixApi.request(api,"/contacts/request","POST",JSONObject().put("uid",person.uid),token) } }
                                 busy=false
-                                status=result.fold({"Request sent. Waiting for acceptance."},{it.message ?: "Request failed."})
+                                status=result.fold({"Contact request sent. Waiting for acceptance."},{it.message ?: "Request failed."})
                                 found=null; refresh()
                             }
-                        },enabled=!busy,modifier=Modifier.fillMaxWidth()) { Text("Send Contact Request") }
+                        },enabled=!busy,modifier=Modifier.fillMaxWidth(),
+                            colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFD8AE55),contentColor=Color(0xFF090909))) {
+                            Text("Send Contact Request",fontWeight=FontWeight.Bold)
+                        }
+                        Text("Chat and calling unlock only after the other user accepts your request.",
+                            color=Color(0xFF999999),fontSize=11.sp)
                     }
                 }
             }
