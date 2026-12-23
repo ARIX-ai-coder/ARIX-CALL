@@ -192,38 +192,7 @@ private fun ArixCallApp() {
                 } else if (selected == 1) {
                     ChatScreen(modifier = Modifier.weight(1f))
                 } else if (selected == 2) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${contacts.size} saved ARIX ID(s)", color = Muted, fontSize = 12.sp)
-                        Button(onClick = { newContactId = ""; contactError = ""; showAddContact = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Ink)) { Text("Add contact") }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    if (contacts.isEmpty()) {
-                        Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(20.dp)) {
-                                Text("No contacts saved", color = Color.White, fontWeight = FontWeight.SemiBold)
-                                Spacer(Modifier.height(5.dp))
-                                Text("Add an ARIX ID to keep it on this device.", color = Muted, fontSize = 13.sp)
-                            }
-                        }
-                    } else {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(contacts, key = { it }) { id ->
-                                Surface(color = Panel, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Row(Modifier.padding(start = 15.dp, end = 5.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Box(Modifier.size(38.dp).background(Color(0xFF332817), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                                            Text("A", color = Gold, fontWeight = FontWeight.Bold)
-                                        }
-                                        Spacer(Modifier.width(12.dp))
-                                        Text(id, color = Color.White, modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium)
-                                        IconButton(onClick = { contacts.remove(id); saveContacts() }) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Delete contact", tint = Muted)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    ContactsScreen(modifier = Modifier.weight(1f))
                 } else if (selected == 3) {
                     OfflineServerScreen()
                 } else {

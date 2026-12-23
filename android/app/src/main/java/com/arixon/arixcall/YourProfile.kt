@@ -37,17 +37,19 @@ internal fun YourProfileScreen(modifier: Modifier = Modifier) {
     var password by remember { mutableStateOf("") }
     var token by remember { mutableStateOf(account?.optString("token", "") ?: "") }
     var signedInId by remember { mutableStateOf(account?.optString("arixId", "") ?: "") }
+    var signedInUid by remember { mutableStateOf(account?.optString("uid", "") ?: "") }
     var signedInName by remember { mutableStateOf(account?.optString("displayName", "") ?: "") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Connect to the ARIX CALL account service.") }
 
-    fun saveAccount(accessToken: String, id: String, name: String): Boolean {
+    fun saveAccount(accessToken: String, id: String, uid: String, name: String): Boolean {
         val encrypted = LocalVault.encrypt(context, JSONObject()
-            .put("token", accessToken).put("arixId", id).put("displayName", name).toString())
+            .put("token", accessToken).put("arixId", id).put("uid", uid).put("displayName", name).toString())
         if (encrypted != null) {
             prefs.edit().putString("arix_account_encrypted", encrypted).apply()
             token = accessToken
             signedInId = id
+            signedInUid = uid
             signedInName = name
             arixId = id
             customName = name
@@ -84,11 +86,12 @@ internal fun YourProfileScreen(modifier: Modifier = Modifier) {
                 if (token.isNotBlank()) {
                     Text("ACCOUNT CONNECTED", color = ProfileGold, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 1.5.sp)
                     Text(signedInName, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text("@$signedInId", color = ProfileGold, fontSize = 14.sp)
+                    Text("UID: $signedInUid", color = ProfileGold, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Text("Login ID: @$signedInId", color = ProfileMuted, fontSize = 12.sp)
                     Text("Signed-in session is encrypted at rest on this device.", color = ProfileMuted, fontSize = 12.sp)
                     OutlinedButton(onClick = {
                         prefs.edit().remove("arix_account_encrypted").apply()
-                        token = ""; signedInId = ""; signedInName = ""; password = ""
+                        token = ""; signedInId = ""; signedInUid = ""; signedInName = ""; password = ""
                         status = "Signed out on this device."
                     }, modifier = Modifier.fillMaxWidth()) { Text("Sign out") }
                 } else {
@@ -110,7 +113,7 @@ internal fun YourProfileScreen(modifier: Modifier = Modifier) {
                                 busy = false
                                 result.fold({ response ->
                                     val user = response.optJSONObject("user") ?: JSONObject()
-                                    val saved = saveAccount(response.optString("access_token"), user.optString("arix_id"), user.optString("display_name"))
+                                    val saved = saveAccount(response.optString("access_token"), user.optString("arix_id"), user.optString("uid"), user.optString("display_name"))
                                     password = ""
                                     if (saved) status = "ARIX account created and signed in."
                                 }, { status = "Registration failed: ${it.message ?: "Please check details."}" })

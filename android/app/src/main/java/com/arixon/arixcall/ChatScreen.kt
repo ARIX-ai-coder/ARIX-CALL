@@ -49,7 +49,7 @@ internal fun ChatScreen(modifier:Modifier=Modifier) {
     var peerName by remember { mutableStateOf("") }
     var room by remember { mutableStateOf("") }
     var draft by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("Enter another user's registered ARIX ID.") }
+    var status by remember { mutableStateOf("Enter another user's 10-digit UID. Contact acceptance is required.") }
     var busy by remember { mutableStateOf(false) }
     var socket by remember { mutableStateOf<WebSocket?>(null) }
     val messages=remember { mutableStateListOf<ArixChatMessage>() }
@@ -100,13 +100,13 @@ internal fun ChatScreen(modifier:Modifier=Modifier) {
             }
         } else if(room.isBlank()) {
             Text("Signed in as @$ownId",color=ChatMuted,fontSize=12.sp)
-            OutlinedTextField(value=peerInput,onValueChange={peerInput=it.filter { c->c.isLetterOrDigit()||c in "._-" }.take(40)},
-                modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Recipient ARIX ID")})
+            OutlinedTextField(value=peerInput,onValueChange={peerInput=it.filter(Char::isDigit).take(10)},
+                modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Recipient 10-digit UID")})
             Button(onClick={
                 busy=true; status="Finding ARIX account and opening conversation..."
                 scope.launch {
                     val result=withContext(Dispatchers.IO) {
-                        runCatching { ArixApi.request(apiUrl,"/chats/open","POST",JSONObject().put("peer_arix_id",peerInput.trim()),token) }
+                        runCatching { ArixApi.request(apiUrl,"/chats/open","POST",JSONObject().put("peer_uid",peerInput.trim()),token) }
                     }
                     busy=false
                     result.fold({ response->
@@ -127,11 +127,11 @@ internal fun ChatScreen(modifier:Modifier=Modifier) {
                         }
                     },{ status="Could not open chat: ${it.message ?: "Check server and ARIX ID."}" })
                 }
-            },enabled=!busy&&peerInput.trim().length>=3&&apiUrl.startsWith("https://"),modifier=Modifier.fillMaxWidth(),
+            },enabled=!busy&&peerInput.trim().length==10&&apiUrl.startsWith("https://"),modifier=Modifier.fillMaxWidth(),
                 colors=ButtonDefaults.buttonColors(containerColor=ChatGold,contentColor=Color(0xFF090909))) {
-                Text(if(busy) "Please wait..." else "Start chat",fontWeight=FontWeight.Bold)
+                Text(if(busy) "Please wait..." else "Open accepted contact chat",fontWeight=FontWeight.Bold)
             }
-            Text("Both users must have registered ARIX accounts. The server checks conversation membership.",color=ChatMuted,fontSize=11.sp)
+            Text("Chat opens only after the recipient accepts your contact request.",color=ChatMuted,fontSize=11.sp)
         } else {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween,modifier=Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
