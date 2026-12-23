@@ -130,7 +130,7 @@ internal fun YourProfileScreen(modifier: Modifier = Modifier) {
                                 busy = false
                                 result.fold({ response ->
                                     val user = response.optJSONObject("user") ?: JSONObject()
-                                    val saved = saveAccount(response.optString("access_token"), user.optString("arix_id"), user.optString("display_name"))
+                                    val saved = saveAccount(response.optString("access_token"), user.optString("arix_id"), user.optString("uid"), user.optString("display_name"))
                                     password = ""
                                     if (saved) status = "Signed in to ARIX CALL."
                                 }, { status = "Login failed: ${it.message ?: "Please check details."}" })
