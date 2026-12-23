@@ -17,7 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.time.LocalDate
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 private val ProfileGold = Color(0xFFD8AE55)
 private val ProfilePanel = Color(0xFF171717)
@@ -109,7 +110,10 @@ internal fun YourProfileScreen(modifier: Modifier = Modifier) {
                     }
                     Text("Your 10-digit ARIX UID will be generated automatically after registration.", color = ProfileMuted, fontSize = 11.sp)
                     Button(onClick = {
-                        val validDate = runCatching { LocalDate.parse(dob).isBefore(LocalDate.now()) || LocalDate.parse(dob).isEqual(LocalDate.now()) }.getOrDefault(false)
+                        val validDate = runCatching {
+                            val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+                            parser.parse(dob) != null && dob.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))
+                        }.getOrDefault(false)
                         if (customName.trim().length < 2) { status = "Enter your name (at least 2 characters)." }
                         else if (!validDate) { status = "Enter a valid date in YYYY-MM-DD format." }
                         else {

@@ -111,7 +111,7 @@ def current_user(authorization: str | None = Header(default=None)) -> dict[str, 
 
 class Register(BaseModel):
     display_name: str = Field(min_length=2, max_length=32)
-    dob: str = Field(min_length=10, max_length=10, pattern=r"^\\d{4}-\\d{2}-\\d{2}$")
+    dob: str = Field(min_length=10, max_length=10, pattern=r"^\d{4}-\d{2}-\d{2}$")
     gender: str = Field(pattern=r"^(Male|Female|Other|Prefer not to say)$")
 
 class Login(BaseModel):
