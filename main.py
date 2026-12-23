@@ -276,7 +276,8 @@ async def signaling(websocket: WebSocket, room: str):
 
 @app.websocket("/ws/chat/{room}")
 async def chat_socket(websocket: WebSocket, room: str):
-    token = websocket.query_params.get("token", "")
+    authorization = websocket.headers.get("authorization", "")
+    token = authorization[7:] if authorization.startswith("Bearer ") else ""
     try:
         user_id = verify_token(token)
     except HTTPException:

@@ -1,7 +1,6 @@
 package com.arixon.arixcall
 
 import android.content.Context
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.layout.*
@@ -59,7 +58,7 @@ internal fun ChatScreen(modifier:Modifier=Modifier) {
     DisposableEffect(room,token,apiUrl) {
         if(room.isNotBlank() && token.isNotBlank() && apiUrl.startsWith("https://")) {
             val wsBase=apiUrl.trimEnd('/').replaceFirst("https://","wss://")
-            val request=Request.Builder().url("$wsBase/ws/chat/$room?token=${Uri.encode(token)}").build()
+            val request=Request.Builder().url("$wsBase/ws/chat/$room").header("Authorization", "Bearer $token").build()
             val ws=client.newWebSocket(request,object:WebSocketListener() {
                 override fun onOpen(webSocket:WebSocket,response:Response) { handler.post { status="Connected • live chat ready" } }
                 override fun onMessage(webSocket:WebSocket,text:String) {
