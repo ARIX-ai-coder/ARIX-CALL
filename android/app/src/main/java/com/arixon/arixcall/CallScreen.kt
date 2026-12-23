@@ -83,8 +83,10 @@ internal fun CallScreen(modifier: Modifier = Modifier) {
                 runCatching {
                     val response = ArixApi.request(apiUrl, "/rooms/ticket", "POST", JSONObject().put("room", roomCode), token)
                     val ticket = response.getString("ticket")
-                    val wsUrl = apiUrl.replaceFirst("https://", "wss://") + "/ws/$roomCode?ticket=$ticket"
-                    callHttp.newWebSocket(Request.Builder().url(wsUrl).build(), object : WebSocketListener() {
+                    val wsUrl = apiUrl.replaceFirst("https://", "wss://") + "/ws/$roomCode"
+                    val wsRequest = Request.Builder().url(wsUrl)
+                        .header("X-ARIX-Call-Ticket", ticket).build()
+                    callHttp.newWebSocket(wsRequest, object : WebSocketListener() {
                         override fun onOpen(webSocket: WebSocket, response: Response) {
                             socket = webSocket
                             joined = true

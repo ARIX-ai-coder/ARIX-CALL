@@ -268,7 +268,8 @@ async def signaling(websocket: WebSocket, room: str):
     if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", room) or len(SIGNALING_SECRET) < 32:
         await websocket.close(code=1008)
         return
-    user_id = valid_ticket(room, websocket.query_params.get("ticket", ""))
+    # Keep short-lived tickets out of URLs and access logs.
+    user_id = valid_ticket(room, websocket.headers.get("x-arix-call-ticket", ""))
     if not user_id:
         await websocket.close(code=1008, reason="Authentication required")
         return
