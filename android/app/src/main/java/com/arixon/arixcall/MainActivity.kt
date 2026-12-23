@@ -53,7 +53,7 @@ private const val MESSAGES_ENCRYPTED_KEY = "local_chat_messages_encrypted"
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { ArixCallApp() }
+        setContent { ArixCallWhatsAppApp() }
     }
 }
 
