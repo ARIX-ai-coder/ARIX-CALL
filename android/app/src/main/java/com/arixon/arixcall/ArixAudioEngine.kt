@@ -5,6 +5,14 @@ import android.media.AudioManager
 import org.json.JSONObject
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
+import org.webrtc.Camera2Enumerator
+import org.webrtc.Camera1Enumerator
+import org.webrtc.CameraVideoCapturer
+import org.webrtc.EglBase
+import org.webrtc.SurfaceTextureHelper
+import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoSource
+import org.webrtc.VideoTrack
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
 import org.webrtc.PeerConnection
@@ -35,9 +43,18 @@ internal class ArixAudioEngine(
     private var muted = false
     private var speaker = false
     private var disposed = false
+    private var eglBase: EglBase? = null
+    private var surfaceTextureHelper: SurfaceTextureHelper? = null
+    private var videoSource: VideoSource? = null
+    private var videoTrack: VideoTrack? = null
+    private var cameraCapturer: CameraVideoCapturer? = null
+    var localRenderer: SurfaceViewRenderer? = null
+        private set
+    var remoteRenderer: SurfaceViewRenderer? = null
+        private set
 
     @Synchronized
-    fun start(): Boolean {
+    fun start(withVideo: Boolean = false): Boolean {
         if (disposed) return false
         if (peer != null) return true
         return runCatching {
@@ -60,6 +77,7 @@ internal class ArixAudioEngine(
             localTrack = factory?.createAudioTrack("ARIX_CALL_AUDIO", audioSource)
                 ?: error("Could not create microphone audio track")
             peer?.addTrack(localTrack, listOf("ARIX_CALL_STREAM"))
+            if (withVideo) setupVideo()
             audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
             audioManager?.isSpeakerphoneOn = false
@@ -96,15 +114,58 @@ internal class ArixAudioEngine(
         override fun onRenegotiationNeeded() {}
         override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<out org.webrtc.MediaStream>) {
             (receiver.track() as? AudioTrack)?.setEnabled(true)
-            onState("Remote audio track received")
+            (receiver.track() as? VideoTrack)?.let { track -> remoteRenderer?.let(track::addSink); track.setEnabled(true) }
+            onState("Remote media track received")
         }
         override fun onTrack(transceiver: org.webrtc.RtpTransceiver) {
             (transceiver.receiver.track() as? AudioTrack)?.setEnabled(true)
-            onState("Remote audio track received")
+            (transceiver.receiver.track() as? VideoTrack)?.let { track -> remoteRenderer?.let(track::addSink); track.setEnabled(true) }
+            onState("Remote media track received")
         }
         override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
             if (state == PeerConnection.PeerConnectionState.FAILED) onState("Peer connection failed")
         }
+    }
+
+
+    private fun setupVideo() {
+        val root = context.applicationContext
+        eglBase = EglBase.create()
+        val egl = eglBase ?: error("EGL initialization failed")
+        localRenderer = SurfaceViewRenderer(context).also {
+            it.init(egl.eglBaseContext, null)
+            it.setMirror(true)
+            it.setEnableHardwareScaler(true)
+        }
+        remoteRenderer = SurfaceViewRenderer(context).also {
+            it.init(egl.eglBaseContext, null)
+            it.setMirror(false)
+            it.setEnableHardwareScaler(true)
+        }
+        val enumerator = if (Camera2Enumerator.isSupported(root)) Camera2Enumerator(root) else Camera1Enumerator(true)
+        val names = enumerator.deviceNames
+        val cameraName = names.firstOrNull { enumerator.isFrontFacing(it) } ?: names.firstOrNull()
+            ?: error("No camera is available")
+        cameraCapturer = enumerator.createCapturer(cameraName, null) ?: error("Could not open camera")
+        surfaceTextureHelper = SurfaceTextureHelper.create("ARIXCameraThread", egl.eglBaseContext)
+            ?: error("Could not create camera texture helper")
+        videoSource = factory?.createVideoSource(cameraCapturer!!.isScreencast)
+            ?: error("Could not create video source")
+        cameraCapturer!!.initialize(surfaceTextureHelper, root, videoSource!!.capturerObserver)
+        cameraCapturer!!.startCapture(640, 480, 24)
+        videoTrack = factory?.createVideoTrack("ARIX_CALL_VIDEO", videoSource)
+            ?: error("Could not create video track")
+        localRenderer?.let(videoTrack!!::addSink)
+        peer?.addTrack(videoTrack, listOf("ARIX_CALL_STREAM"))
+        onState("Camera ready • waiting for peer")
+    }
+
+    fun setCameraEnabled(enabled: Boolean) {
+        videoTrack?.setEnabled(enabled)
+    }
+
+    fun switchCamera() {
+        cameraCapturer?.switchCamera(null)
     }
 
     fun createOffer() {
@@ -214,6 +275,14 @@ internal class ArixAudioEngine(
         if (disposed) return
         disposed = true
         runCatching { localTrack?.setEnabled(false); localTrack?.dispose() }
+        runCatching { cameraCapturer?.stopCapture() }
+        runCatching { cameraCapturer?.dispose() }
+        runCatching { videoTrack?.dispose() }
+        runCatching { videoSource?.dispose() }
+        runCatching { surfaceTextureHelper?.dispose() }
+        runCatching { localRenderer?.release() }
+        runCatching { remoteRenderer?.release() }
+        runCatching { eglBase?.release() }
         runCatching { audioSource?.dispose() }
         runCatching { peer?.close(); peer?.dispose() }
         runCatching { factory?.dispose() }
@@ -224,6 +293,13 @@ internal class ArixAudioEngine(
         }
         localTrack = null
         audioSource = null
+        cameraCapturer = null
+        videoTrack = null
+        videoSource = null
+        surfaceTextureHelper = null
+        localRenderer = null
+        remoteRenderer = null
+        eglBase = null
         peer = null
         factory = null
         audioDeviceModule = null

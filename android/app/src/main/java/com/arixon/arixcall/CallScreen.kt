@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
@@ -54,6 +55,8 @@ internal fun CallScreen(modifier: Modifier = Modifier) {
     var muted by remember { mutableStateOf(false) }
     var speaker by remember { mutableStateOf(false) }
     var pendingRoom by remember { mutableStateOf("") }
+    var videoMode by remember { mutableStateOf(false) }
+    var cameraOn by remember { mutableStateOf(true) }
 
     fun sendSignal(packet: JSONObject) {
         socket?.send(packet.toString())
@@ -93,7 +96,7 @@ internal fun CallScreen(modifier: Modifier = Modifier) {
                             busy = false
                             room = roomCode
                             val audio = ArixAudioEngine(context.applicationContext, ::sendSignal) { message -> state = message }
-                            if (audio.start()) {
+                            if (audio.start(videoMode)) {
                                 engine = audio
                                 state = "Microphone ready • waiting for peer."
                             } else {
@@ -164,18 +167,21 @@ internal fun CallScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    val mediaPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val requested = pendingRoom
         pendingRoom = ""
-        if (granted && requested.isNotBlank()) connect(requested)
-        else state = "Microphone permission is required for audio calls."
+        val micOk = grants[Manifest.permission.RECORD_AUDIO] == true || ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val cameraOk = !videoMode || grants[Manifest.permission.CAMERA] == true || ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (micOk && cameraOk && requested.isNotBlank()) connect(requested)
+        else state = if (!micOk) "Microphone permission is required." else "Camera permission is required for video calls."
     }
     fun requestAndConnect(code: String) {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            connect(code)
-        } else {
+        val micOk = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val cameraOk = !videoMode || ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (micOk && cameraOk) connect(code) else {
             pendingRoom = code
-            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+            val permissions = if (videoMode) arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA) else arrayOf(Manifest.permission.RECORD_AUDIO)
+            mediaPermission.launch(permissions)
         }
     }
 
@@ -189,13 +195,23 @@ internal fun CallScreen(modifier: Modifier = Modifier) {
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(color = CallPanel, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("ARIX INTERNET AUDIO", color = CallGold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                Text("WebRTC voice call", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                Text(if (videoMode) "ARIX INTERNET VIDEO" else "ARIX INTERNET AUDIO", color = CallGold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                Text(if (videoMode) "WebRTC video call" else "WebRTC voice call", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                 Text("Create a room and share its code, or enter a code received from another ARIX CALL user.", color = CallMuted, fontSize = 12.sp)
+                if (room.isBlank()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = !videoMode, onClick = { videoMode = false }, label = { Text("Audio") })
+                        FilterChip(selected = videoMode, onClick = { videoMode = true }, label = { Text("Video") })
+                    }
+                }
                 if (room.isNotBlank()) {
                     Text("ROOM CODE", color = CallMuted, fontSize = 10.sp)
                     Text(room, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                     Text(if (peerPresent) "Participant connected" else if (joined) "Waiting for participant" else "Connecting...", color = CallGold, fontSize = 12.sp)
+                    if (videoMode) {
+                        engine?.remoteRenderer?.let { renderer -> AndroidView(factory = { renderer }, modifier = Modifier.fillMaxWidth().height(230.dp)) }
+                        engine?.localRenderer?.let { renderer -> AndroidView(factory = { renderer }, modifier = Modifier.fillMaxWidth().height(110.dp)) }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(onClick = {
                             muted = !muted
@@ -205,6 +221,12 @@ internal fun CallScreen(modifier: Modifier = Modifier) {
                             speaker = !speaker
                             engine?.setSpeaker(speaker)
                         }, modifier = Modifier.weight(1f)) { Text(if (speaker) "Earpiece" else "Speaker") }
+                    }
+                    if (videoMode) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = { cameraOn = !cameraOn; engine?.setCameraEnabled(cameraOn) }, modifier = Modifier.weight(1f)) { Text(if (cameraOn) "Camera off" else "Camera on") }
+                            OutlinedButton(onClick = { engine?.switchCamera() }, modifier = Modifier.weight(1f)) { Text("Switch camera") }
+                        }
                     }
                     Button(onClick = { stopCall() }, modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8C3030))) { Text("End call") }
@@ -216,20 +238,20 @@ internal fun CallScreen(modifier: Modifier = Modifier) {
                         requestAndConnect(code)
                     }, enabled = !busy && token.isNotBlank(), modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = CallGold, contentColor = Color(0xFF090909))) {
-                        Text("Create audio call", fontWeight = FontWeight.Bold)
+                        Text(if (videoMode) "Create video call" else "Create audio call", fontWeight = FontWeight.Bold)
                     }
                     OutlinedTextField(value = joinInput, onValueChange = {
                         joinInput = it.uppercase().filter(Char::isLetterOrDigit).take(10)
                     }, label = { Text("Enter room code") }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Ascii, autoCorrect = false, imeAction = ImeAction.Done), modifier = Modifier.fillMaxWidth())
                     OutlinedButton(onClick = { requestAndConnect(joinInput) },
                         enabled = !busy && token.isNotBlank() && joinInput.length == 10, modifier = Modifier.fillMaxWidth()) {
-                        Text("Join audio call")
+                        Text(if (videoMode) "Join video call" else "Join audio call")
                     }
                 }
                 if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = CallGold)
                 Text(state, color = CallMuted, fontSize = 12.sp)
             }
         }
-        Text("Audio uses WebRTC DTLS-SRTP media encryption. Identity-verified end-to-end encryption, TURN relay, video, incoming-call notifications and real-device verification are not complete yet.", color = CallMuted, fontSize = 11.sp)
+        Text("WebRTC media uses DTLS-SRTP transport encryption. Identity-verified end-to-end encryption, TURN relay, incoming-call notifications and real-device verification are not complete yet. Video calling requires camera permission and a network path that supports media.", color = CallMuted, fontSize = 11.sp)
     }
 }
