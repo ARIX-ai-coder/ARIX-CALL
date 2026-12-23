@@ -28,7 +28,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-private data class ArixChatMessage(val id:String,val sender:String,val text:String,val time:Long)
+private data class ArixChatMessage(val id:String,val sender:String,val text:String,val time:Long,val status:String="sent")
 private val ChatGold=Color(0xFFD8AE55)
 private val ChatPanel=Color(0xFF171717)
 private val ChatMuted=Color(0xFF999999)
@@ -64,9 +64,18 @@ internal fun ChatScreen(modifier:Modifier=Modifier) {
                 override fun onMessage(webSocket:WebSocket,text:String) {
                     runCatching {
                         val packet=JSONObject(text)
-                        if(packet.optString("type")=="message") {
-                            val item=ArixChatMessage(packet.optString("id"),packet.optString("sender"),packet.optString("text"),packet.optLong("created_at"))
-                            handler.post { addMessage(item) }
+                        when(packet.optString("type")) {
+                            "message" -> {
+                                val item=ArixChatMessage(packet.optString("id"),packet.optString("sender"),packet.optString("text"),packet.optLong("created_at"),packet.optString("status","delivered"))
+                                handler.post { addMessage(item) }
+                            }
+                            "delivery" -> {
+                                val messageId=packet.optString("id")
+                                handler.post {
+                                    val index=messages.indexOfFirst { it.id==messageId }
+                                    if(index>=0) messages[index]=messages[index].copy(status=packet.optString("status","delivered"))
+                                }
+                            }
                         }
                     }
                 }
@@ -112,7 +121,7 @@ internal fun ChatScreen(modifier:Modifier=Modifier) {
                                 val array=payload.optJSONArray("messages")?:JSONArray()
                                 for(i in 0 until array.length()) {
                                     val m=array.optJSONObject(i)?:continue
-                                    addMessage(ArixChatMessage(m.optString("id"),m.optString("sender"),m.optString("text"),m.optLong("created_at")))
+                                    addMessage(ArixChatMessage(m.optString("id"),m.optString("sender"),m.optString("text"),m.optLong("created_at"),if(m.optString("sender").equals(ownId,ignoreCase=true)) "sent" else "delivered"))
                                 }
                             }.onFailure { status="Conversation opened; history unavailable: ${it.message}" }
                         }
@@ -139,7 +148,7 @@ internal fun ChatScreen(modifier:Modifier=Modifier) {
                             Column(Modifier.padding(horizontal=13.dp,vertical=10.dp)) {
                                 if(!mine) Text("@${message.sender}",color=ChatGold,fontSize=10.sp,fontWeight=FontWeight.Bold)
                                 Text(message.text,color=Color.White,fontSize=14.sp)
-                                Text(if(mine) "Sent" else "Received",color=ChatMuted,fontSize=9.sp)
+                                Text(if(mine) if(message.status=="delivered") "Delivered" else "Sent" else "Received",color=ChatMuted,fontSize=9.sp)
                             }
                         }
                     }
