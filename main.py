@@ -315,13 +315,19 @@ async def chat_socket(websocket: WebSocket, room: str):
             now = int(time.time())
             with db() as con:
                 con.execute("INSERT INTO chat_messages VALUES(?,?,?,?,?)", (msg_id, room, user_id, body, now))
-            packet = json.dumps({"type":"message","id":msg_id,"sender":sender_arix_id,
-                                 "text":body,"created_at":now,"status":"stored"})
             async with chat_locks[room]:
                 peers = [p for p in chat_rooms[room] if p is not websocket]
+            delivered = False
+            packet = json.dumps({"type":"message","id":msg_id,"sender":sender_arix_id,
+                                 "text":body,"created_at":now,"status":"delivered"})
             for peer in peers:
-                await peer.send_text(packet)
-            await websocket.send_text(packet)
+                try:
+                    await peer.send_text(packet)
+                    delivered = True
+                except Exception:
+                    pass
+            await websocket.send_text(json.dumps({"type":"message","id":msg_id,"sender":sender_arix_id,
+                "text":body,"created_at":now,"status":"delivered" if delivered else "sent"}))
     except WebSocketDisconnect:
         pass
     finally:
