@@ -37,6 +37,22 @@ def init_db():
         con.execute("""CREATE TABLE IF NOT EXISTS users(
           id TEXT PRIMARY KEY, arix_id TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL,
           salt TEXT NOT NULL, password_hash TEXT NOT NULL, created_at INTEGER NOT NULL)""")
+        columns = {row["name"] for row in con.execute("PRAGMA table_info(users)").fetchall()}
+        if "uid" not in columns:
+            con.execute("ALTER TABLE users ADD COLUMN uid TEXT")
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_uid ON users(uid)")
+        for row in con.execute("SELECT id FROM users WHERE uid IS NULL OR uid=''").fetchall():
+            while True:
+                uid = f"{secrets.randbelow(10**10):010d}"
+                try:
+                    con.execute("UPDATE users SET uid=? WHERE id=?", (uid, row["id"]))
+                    break
+                except sqlite3.IntegrityError:
+                    continue
+        con.execute("""CREATE TABLE IF NOT EXISTS contact_requests(
+          id TEXT PRIMARY KEY, requester_id TEXT NOT NULL, recipient_id TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL,
+          UNIQUE(requester_id, recipient_id))""")
         con.execute("""CREATE TABLE IF NOT EXISTS messages(
           id TEXT PRIMARY KEY, room TEXT NOT NULL, sender TEXT NOT NULL,
           ciphertext TEXT NOT NULL, created_at INTEGER NOT NULL)""")
@@ -84,7 +100,7 @@ def current_user(authorization: str | None = Header(default=None)) -> dict[str, 
         raise HTTPException(401, "Bearer token required")
     user_id = verify_token(authorization[7:])
     with db() as con:
-        row = con.execute("SELECT id, arix_id, display_name, created_at FROM users WHERE id=?", (user_id,)).fetchone()
+        row = con.execute("SELECT id, uid, arix_id, display_name, created_at FROM users WHERE id=?", (user_id,)).fetchone()
     if row is None:
         raise HTTPException(401, "Account not found")
     return dict(row)
@@ -106,7 +122,13 @@ class EncryptedMessage(BaseModel):
     ciphertext: str = Field(min_length=16, max_length=12000)
 
 class OpenChat(BaseModel):
-    peer_arix_id: str = Field(min_length=3, max_length=40, pattern=r"^[A-Za-z0-9._-]+$")
+    peer_uid: str = Field(min_length=10, max_length=10, pattern=r"^[0-9]{10}$")
+
+class ContactRequestBody(BaseModel):
+    uid: str = Field(min_length=10, max_length=10, pattern=r"^[0-9]{10}$")
+
+class ContactDecision(BaseModel):
+    request_id: str = Field(min_length=10, max_length=64)
 
 @app.get("/health")
 def health():
@@ -119,13 +141,17 @@ def register(data: Register):
     arix_id = data.arix_id.lower()
     with db() as con:
         try:
-            con.execute("INSERT INTO users VALUES(?,?,?,?,?,?)",
+            while True:
+                uid = f"{secrets.randbelow(10**10):010d}"
+                if con.execute("SELECT 1 FROM users WHERE uid=?", (uid,)).fetchone() is None:
+                    break
+            con.execute("INSERT INTO users(id,arix_id,display_name,salt,password_hash,created_at,uid) VALUES(?,?,?,?,?,?,?)",
                 (user_id, arix_id, data.display_name.strip(), b64e(salt),
-                 password_hash(data.password, salt), int(time.time())))
+                 password_hash(data.password, salt), int(time.time()), uid))
         except sqlite3.IntegrityError:
             raise HTTPException(409, "ARIX ID already registered")
     return {"access_token": issue_token(user_id), "token_type": "bearer",
-            "user": {"id": user_id, "arix_id": arix_id, "display_name": data.display_name.strip()}}
+            "user": {"id": user_id, "uid": uid, "arix_id": arix_id, "display_name": data.display_name.strip()}}
 
 @app.post("/auth/login")
 def login(data: Login):
@@ -137,7 +163,7 @@ def login(data: Login):
     if not hmac.compare_digest(password_hash(data.password, salt), row["password_hash"]):
         raise HTTPException(401, "Invalid ARIX ID or password")
     return {"access_token": issue_token(row["id"]), "token_type": "bearer",
-            "user": {"id": row["id"], "arix_id": row["arix_id"], "display_name": row["display_name"]}}
+            "user": {"id": row["id"], "uid": row["uid"], "arix_id": row["arix_id"], "display_name": row["display_name"]}}
 
 @app.get("/auth/me")
 def me(user=Depends(current_user)):
@@ -167,20 +193,73 @@ def valid_ticket(room: str, ticket: str) -> str | None:
 def room_ticket(data: RoomRequest, user=Depends(current_user)):
     return {"room": data.room, "ticket": make_ticket(data.room, user["id"]), "expires_in": TOKEN_TTL}
 
+@app.get("/users/search/{uid}")
+def search_user(uid: str, user=Depends(current_user)):
+    if not re.fullmatch(r"[0-9]{10}", uid):
+        raise HTTPException(400, "Enter a valid 10-digit UID")
+    with db() as con:
+        peer = con.execute("SELECT uid,display_name FROM users WHERE uid=?", (uid,)).fetchone()
+    if peer is None:
+        raise HTTPException(404, "No user found for this UID")
+    if uid == user["uid"]:
+        raise HTTPException(400, "This is your own UID")
+    return {"user": dict(peer)}
+
+@app.post("/contacts/request")
+def send_contact_request(data: ContactRequestBody, user=Depends(current_user)):
+    with db() as con:
+        peer = con.execute("SELECT id,uid,display_name FROM users WHERE uid=?", (data.uid,)).fetchone()
+        if peer is None: raise HTTPException(404, "UID not found")
+        if peer["id"] == user["id"]: raise HTTPException(400, "You cannot add yourself")
+        existing = con.execute("SELECT id,status FROM contact_requests WHERE requester_id=? AND recipient_id=?", (user["id"],peer["id"])).fetchone()
+        reverse = con.execute("SELECT id,status FROM contact_requests WHERE requester_id=? AND recipient_id=?", (peer["id"],user["id"])).fetchone()
+        if existing and existing["status"] == "pending": raise HTTPException(409, "Request already sent")
+        if reverse and reverse["status"] == "pending": raise HTTPException(409, "This user has already sent you a request")
+        if existing and existing["status"] == "accepted": raise HTTPException(409, "Already connected")
+        request_id = secrets.token_urlsafe(18)
+        con.execute("INSERT INTO contact_requests(id,requester_id,recipient_id,status,created_at) VALUES(?,?,?,'pending',?)", (request_id,user["id"],peer["id"],int(time.time())))
+    return {"request_id":request_id,"status":"pending"}
+
+@app.get("/contacts")
+def get_contacts(user=Depends(current_user)):
+    with db() as con:
+        accepted = con.execute("""SELECT u.uid,u.display_name FROM contact_requests r JOIN users u
+          ON u.id=CASE WHEN r.requester_id=? THEN r.recipient_id ELSE r.requester_id END
+          WHERE r.status='accepted' AND (r.requester_id=? OR r.recipient_id=?)""", (user["id"],user["id"],user["id"])).fetchall()
+        incoming = con.execute("""SELECT r.id,u.uid,u.display_name FROM contact_requests r JOIN users u ON u.id=r.requester_id
+          WHERE r.recipient_id=? AND r.status='pending' ORDER BY r.created_at DESC""", (user["id"],)).fetchall()
+        outgoing = con.execute("""SELECT r.id,u.uid,u.display_name FROM contact_requests r JOIN users u ON u.id=r.recipient_id
+          WHERE r.requester_id=? AND r.status='pending' ORDER BY r.created_at DESC""", (user["id"],)).fetchall()
+    return {"accepted":[dict(x) for x in accepted],"incoming":[dict(x) for x in incoming],"outgoing":[dict(x) for x in outgoing]}
+
+@app.post("/contacts/accept")
+def accept_contact(data: ContactDecision, user=Depends(current_user)):
+    with db() as con:
+        cur=con.execute("UPDATE contact_requests SET status='accepted' WHERE id=? AND recipient_id=? AND status='pending'", (data.request_id,user["id"]))
+        if cur.rowcount != 1: raise HTTPException(404,"Pending request not found")
+    return {"status":"accepted"}
+
+@app.post("/contacts/reject")
+def reject_contact(data: ContactDecision, user=Depends(current_user)):
+    with db() as con:
+        cur=con.execute("UPDATE contact_requests SET status='rejected' WHERE id=? AND recipient_id=? AND status='pending'", (data.request_id,user["id"]))
+        if cur.rowcount != 1: raise HTTPException(404,"Pending request not found")
+    return {"status":"rejected"}
+
 @app.post("/chats/open")
 def open_chat(data: OpenChat, user=Depends(current_user)):
-    peer_id = data.peer_arix_id.lower()
     with db() as con:
-        peer = con.execute("SELECT id, arix_id, display_name FROM users WHERE arix_id=?", (peer_id,)).fetchone()
-        if peer is None:
-            raise HTTPException(404, "ARIX ID not found")
-        if peer["id"] == user["id"]:
-            raise HTTPException(400, "You cannot start a chat with your own ARIX ID")
-        members = sorted([user["id"], peer["id"]])
-        room = "dm_" + hashlib.sha256("|".join(members).encode()).hexdigest()[:40]
-        con.execute("INSERT OR IGNORE INTO conversations(room,user_a,user_b,created_at) VALUES(?,?,?,?)",
-                    (room, members[0], members[1], int(time.time())))
-    return {"room": room, "peer": {"arix_id": peer["arix_id"], "display_name": peer["display_name"]}}
+        peer=con.execute("SELECT id,uid,display_name FROM users WHERE uid=?", (data.peer_uid,)).fetchone()
+        if peer is None: raise HTTPException(404,"UID not found")
+        if peer["id"] == user["id"]: raise HTTPException(400,"You cannot chat with yourself")
+        accepted=con.execute("""SELECT 1 FROM contact_requests WHERE status='accepted' AND
+          ((requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?))""",
+          (user["id"],peer["id"],peer["id"],user["id"])).fetchone()
+        if accepted is None: raise HTTPException(403,"Contact request must be accepted before chatting")
+        members=sorted([user["id"],peer["id"]])
+        room="dm_"+hashlib.sha256("|".join(members).encode()).hexdigest()[:40]
+        con.execute("INSERT OR IGNORE INTO conversations(room,user_a,user_b,created_at) VALUES(?,?,?,?)", (room,members[0],members[1],int(time.time())))
+    return {"room":room,"peer":{"uid":peer["uid"],"display_name":peer["display_name"]}}
 
 def require_chat_member(room: str, user_id: str):
     with db() as con:
