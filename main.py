@@ -76,6 +76,17 @@ def init_db():
         con.execute("""CREATE TABLE IF NOT EXISTS user_presence(
           user_id TEXT PRIMARY KEY, last_seen INTEGER NOT NULL)""")
 
+        # Group tables are initialized here so fresh Render databases can use groups.
+        con.execute("""CREATE TABLE IF NOT EXISTS arix_groups(
+          id TEXT PRIMARY KEY, name TEXT NOT NULL, admin_id TEXT NOT NULL,
+          created_at INTEGER NOT NULL)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS group_members(
+          group_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'member',
+          joined_at INTEGER NOT NULL, PRIMARY KEY(group_id,user_id))""")
+        con.execute("""CREATE TABLE IF NOT EXISTS group_messages(
+          id TEXT PRIMARY KEY, group_id TEXT NOT NULL, sender_id TEXT NOT NULL,
+          body TEXT NOT NULL, created_at INTEGER NOT NULL)""")
+
 def b64e(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
