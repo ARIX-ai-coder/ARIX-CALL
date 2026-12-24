@@ -139,8 +139,10 @@ def encrypted_history(peer_uid: str, user=Depends(current_user), limit: int = 10
             raise HTTPException(404, "UID not found")
         room = _accepted_room(con, user["id"], peer["id"])
         rows = con.execute(
-            """SELECT id,client_message_id,sender_id,ciphertext,created_at,delivered_at,read_at
-               FROM e2ee_messages WHERE room=? ORDER BY created_at ASC LIMIT ?""",
+            """SELECT m.id,m.client_message_id,m.sender_id,u.uid AS sender_uid,
+                      m.ciphertext,m.created_at,m.delivered_at,m.read_at
+               FROM e2ee_messages m JOIN users u ON u.id=m.sender_id
+               WHERE m.room=? ORDER BY m.created_at ASC LIMIT ?""",
             (room, max(1, min(limit, 200))),
         ).fetchall()
     return {"messages": [dict(row) for row in rows]}
