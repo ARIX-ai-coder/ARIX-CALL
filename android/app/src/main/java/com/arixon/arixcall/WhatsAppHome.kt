@@ -26,7 +26,7 @@ private val ArixTextMuted = Color(0xFF9AA39C)
 private val ArixGreen = Color(0xFF1D6B50)
 
 private enum class HomePage(val label: String) {
-    CHATS("Chats"), UPDATES("Updates"), COMMUNITIES("Communities"), CALLS("Calls"), SETTINGS("Settings")
+    CHATS("Chats"), UPDATES("Updates"), COMMUNITIES("Communities"), CALLS("Calls"), CONTACTS("Contacts"), SETTINGS("Settings")
 }
 
 @Composable
