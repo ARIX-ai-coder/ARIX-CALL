@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Compile backend
-        run: python -m py_compile main.py
+        run: python -m py_compile main.py e2ee_routes.py
 
   android-compile:
     name: Compile Android Kotlin
