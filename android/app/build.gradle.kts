@@ -20,6 +20,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    packaging {
+        resources {
+            excludes += setOf("libsignal_jni*.dylib", "signal_jni*.dll", "libsignal_jni_testing.so")
+        }
+    }
 }
 
 dependencies {
@@ -31,6 +36,9 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Signal-maintained protocol implementation; integration is staged before enabling E2EE.
+    implementation("org.signal:libsignal-android:0.86.5")
+    implementation("org.signal:libsignal-client:0.86.5")
     implementation("io.github.webrtc-sdk:android:150.7871.10")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
