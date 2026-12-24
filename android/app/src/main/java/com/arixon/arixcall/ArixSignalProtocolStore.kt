@@ -18,6 +18,7 @@ import org.signal.libsignal.protocol.state.PreKeyRecord
 import org.signal.libsignal.protocol.state.PreKeyStore
 import org.signal.libsignal.protocol.state.SessionRecord
 import org.signal.libsignal.protocol.state.SessionStore
+import org.signal.libsignal.protocol.state.SignalProtocolStore
 import org.signal.libsignal.protocol.state.SignedPreKeyRecord
 import org.signal.libsignal.protocol.state.SignedPreKeyStore
 import java.util.UUID
@@ -29,7 +30,7 @@ import java.util.UUID
 internal class ArixSignalProtocolStore private constructor(
     private val context: Context,
     private val state: JSONObject
-) : IdentityKeyStore, PreKeyStore, SessionStore, SignedPreKeyStore, KyberPreKeyStore {
+) : SignalProtocolStore {
 
     companion object {
         private const val PREFS = "arix_call_local"
