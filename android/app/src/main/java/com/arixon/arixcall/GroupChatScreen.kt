@@ -58,6 +58,8 @@ internal fun GroupChatScreen(modifier:Modifier=Modifier) {
     var addUid by remember { mutableStateOf("") }
     var showRename by remember { mutableStateOf(false) }
     var renameName by remember { mutableStateOf("") }
+    var showMembers by remember { mutableStateOf(false) }
+    var groupMembers by remember { mutableStateOf(listOf<JSONObject>()) }
     var socket by remember { mutableStateOf<WebSocket?>(null) }
 
     fun refreshGroups() {
@@ -71,6 +73,32 @@ internal fun GroupChatScreen(modifier:Modifier=Modifier) {
                 }
                 status=if(groups.isEmpty()) "No groups yet. Create one with accepted ARIX contacts." else "Your groups"
             },{ status="Could not load groups: ${it.message}" })
+        }
+    }
+
+    fun refreshGroupMessages(groupId:String) {
+        scope.launch {
+            val result=withContext(Dispatchers.IO) { runCatching { ArixApi.request(api,"/groups/$groupId/messages?limit=200","GET",token=token) } }
+            result.fold({ payload ->
+                val array=payload.optJSONArray("messages") ?: JSONArray()
+                val latest=(0 until array.length()).mapNotNull { i ->
+                    array.optJSONObject(i)?.let { ArixGroupMessage(it.optString("id"),it.optString("sender_uid"),it.optString("sender_name"),it.optString("text"),it.optLong("created_at")) }
+                }
+                messages.clear()
+                messages.addAll(latest)
+                status="History synced • ${latest.size} messages"
+            },{ status="Could not sync history: ${it.message}" })
+        }
+    }
+
+    fun loadGroupMembers(groupId:String) {
+        scope.launch {
+            val result=withContext(Dispatchers.IO) { runCatching { ArixApi.request(api,"/groups/$groupId/members","GET",token=token) } }
+            result.fold({ payload ->
+                val array=payload.optJSONArray("members") ?: JSONArray()
+                groupMembers=(0 until array.length()).mapNotNull { array.optJSONObject(it) }
+                showMembers=true
+            },{ status="Could not load members: ${it.message}" })
         }
     }
 
@@ -160,9 +188,11 @@ internal fun GroupChatScreen(modifier:Modifier=Modifier) {
                     Text(group.name,color=Color.White,fontWeight=FontWeight.Bold,fontSize=18.sp)
                     Text("${group.members} members • ${group.role} • $status",color=GroupMuted,fontSize=10.sp)
                 }
+                TextButton(onClick={refreshGroupMessages(group.id)}) { Text("Sync",color=GroupGold) }
+                TextButton(onClick={loadGroupMembers(group.id)}) { Text("Members",color=GroupGold) }
                 if(group.role=="admin") {
                     TextButton(onClick={renameName=group.name;showRename=true}) { Text("Rename",color=GroupGold) }
-                    TextButton(onClick={showAddMember=true}) { Text("Add member",color=GroupGold) }
+                    TextButton(onClick={showAddMember=true}) { Text("Add",color=GroupGold) }
                 }
                 TextButton(onClick={selected=null;messages.clear();refreshGroups()}) { Text("Back",color=GroupGold) }
             }
@@ -237,6 +267,50 @@ internal fun GroupChatScreen(modifier:Modifier=Modifier) {
                 }
             }){Text("Add",color=GroupGold)}},
             dismissButton={TextButton(onClick={showAddMember=false}){Text("Cancel",color=GroupMuted)}}
+        )
+    }
+
+    if(showMembers && selected!=null) {
+        val groupId=selected!!.id
+        AlertDialog(onDismissRequest={showMembers=false},containerColor=GroupPanel,
+            title={Text("Group members",color=Color.White)},
+            text={
+                Column(verticalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.heightIn(max=360.dp)) {
+                    groupMembers.forEach { member ->
+                        val uid=member.optString("uid")
+                        val isAdmin=member.optString("role")=="admin"
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(member.optString("display_name"),color=Color.White,fontWeight=FontWeight.SemiBold)
+                                Text("$uid • ${member.optString("role")}",color=GroupMuted,fontSize=10.sp)
+                            }
+                            if(selected!!.role=="admin" && !isAdmin) {
+                                TextButton(onClick={
+                                    scope.launch {
+                                        val result=withContext(Dispatchers.IO) { runCatching { ArixApi.request(api,"/groups/$groupId/members/$uid","DELETE",token=token) } }
+                                        result.fold({
+                                            groupMembers=groupMembers.filterNot { it.optString("uid")==uid }
+                                            status="Member removed."
+                                            refreshGroups()
+                                        },{ status="Remove failed: ${it.message}" })
+                                    }
+                                }) { Text("Remove",color=Color(0xFFFF7777)) }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton={TextButton(onClick={showMembers=false}){Text("Done",color=GroupGold)}},
+            dismissButton={
+                if(selected!!.role!="admin") TextButton(onClick={
+                    scope.launch {
+                        val result=withContext(Dispatchers.IO) { runCatching { ArixApi.request(api,"/groups/$groupId/members/$ownUid","DELETE",token=token) } }
+                        result.fold({
+                            showMembers=false;selected=null;messages.clear();status="You left the group.";refreshGroups()
+                        },{ status="Could not leave group: ${it.message}" })
+                    }
+                }) { Text("Leave group",color=Color(0xFFFF7777)) }
+            }
         )
     }
 
