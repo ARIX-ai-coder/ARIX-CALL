@@ -25,11 +25,11 @@ internal object ArixIdentityVerification {
     fun pinnedFingerprint(context: Context, uid: String, deviceId: String): String? =
         load(context).optString("$uid:$deviceId", "").ifBlank { null }
 
-    fun pin(context: Context, uid: String, deviceId: String, fingerprint: String) {
+    fun pin(context: Context, uid: String, deviceId: String, fingerprint: String, identityKeyBase64: String) {
         require(uid.matches(Regex("[0-9]{10}"))) { "Invalid contact UID" }
         require(deviceId.isNotBlank() && fingerprint.isNotBlank()) { "Missing identity information" }
         val pins = load(context).put("$uid:$deviceId", fingerprint)
         val encrypted = LocalVault.encrypt(context, pins.toString()) ?: error("Could not protect the verified identity record")
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(PIN_KEY, encrypted).apply()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(PIN_KEY, encrypted).apply()\n        ArixSignalProtocolStore.open(context).pinPeer(uid, identityKeyBase64)
     }
 }
