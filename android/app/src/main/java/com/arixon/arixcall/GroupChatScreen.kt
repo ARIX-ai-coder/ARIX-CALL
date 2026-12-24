@@ -305,7 +305,7 @@ internal fun GroupChatScreen(modifier:Modifier=Modifier) {
             },
             confirmButton={TextButton(onClick={showMembers=false}){Text("Done",color=GroupGold)}},
             dismissButton={
-                TextButton(onClick={
+                if(selected!!.role!="admin") TextButton(onClick={
                     scope.launch {
                         val result=withContext(Dispatchers.IO) { runCatching { ArixApi.request(api,"/groups/$groupId/members/$ownUid","DELETE",token=token) } }
                         result.fold({
