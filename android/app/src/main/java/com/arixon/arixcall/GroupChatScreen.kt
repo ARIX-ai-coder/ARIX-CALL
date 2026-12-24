@@ -128,7 +128,7 @@ internal fun GroupChatScreen(modifier:Modifier=Modifier) {
                     Text(status,color=GroupMuted,fontSize=11.sp)
                 }
                 Button(onClick={showCreate=true},colors=ButtonDefaults.buttonColors(containerColor=GroupGold,contentColor=Color(0xFF090909))) { Text("Create group") }
-                TextButton(onClick={refreshGroups}) { Text("Refresh",color=GroupGold) }
+                TextButton(onClick={ refreshGroups() }) { Text("Refresh",color=GroupGold) }
             }
             if(groups.isEmpty()) {
                 Surface(color=GroupPanel,shape=RoundedCornerShape(16.dp),modifier=Modifier.fillMaxWidth()) {
