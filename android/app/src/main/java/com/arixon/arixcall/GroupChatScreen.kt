@@ -60,6 +60,7 @@ internal fun GroupChatScreen(modifier:Modifier=Modifier) {
     var renameName by remember { mutableStateOf("") }
     var showMembers by remember { mutableStateOf(false) }
     var groupMembers by remember { mutableStateOf(listOf<JSONObject>()) }
+    var transferTarget by remember { mutableStateOf<String?>(null) }
     var socket by remember { mutableStateOf<WebSocket?>(null) }
 
     fun refreshGroups() {
@@ -285,11 +286,13 @@ internal fun GroupChatScreen(modifier:Modifier=Modifier) {
                                 Text("$uid • ${member.optString("role")}",color=GroupMuted,fontSize=10.sp)
                             }
                             if(selected!!.role=="admin" && !isAdmin) {
+                                TextButton(onClick={ transferTarget=uid }) { Text("Make admin",color=GroupGold) }
                                 TextButton(onClick={
                                     scope.launch {
                                         val result=withContext(Dispatchers.IO) { runCatching { ArixApi.request(api,"/groups/$groupId/members/$uid","DELETE",token=token) } }
                                         result.fold({
                                             groupMembers=groupMembers.filterNot { it.optString("uid")==uid }
+                                            selected=selected?.copy(members=(selected?.members ?: 1)-1)
                                             status="Member removed."
                                             refreshGroups()
                                         },{ status="Remove failed: ${it.message}" })
@@ -302,7 +305,7 @@ internal fun GroupChatScreen(modifier:Modifier=Modifier) {
             },
             confirmButton={TextButton(onClick={showMembers=false}){Text("Done",color=GroupGold)}},
             dismissButton={
-                if(selected!!.role!="admin") TextButton(onClick={
+                TextButton(onClick={
                     scope.launch {
                         val result=withContext(Dispatchers.IO) { runCatching { ArixApi.request(api,"/groups/$groupId/members/$ownUid","DELETE",token=token) } }
                         result.fold({
@@ -311,6 +314,34 @@ internal fun GroupChatScreen(modifier:Modifier=Modifier) {
                     }
                 }) { Text("Leave group",color=Color(0xFFFF7777)) }
             }
+        )
+    }
+
+    if(transferTarget!=null && selected!=null) {
+        AlertDialog(onDismissRequest={transferTarget=null},containerColor=GroupPanel,
+            title={Text("Transfer group admin?",color=Color.White)},
+            text={Text("This member will become the admin. You will become a regular member and can then leave the group.",color=GroupMuted)},
+            confirmButton={TextButton(onClick={
+                val uid=transferTarget!!
+                val groupId=selected!!.id
+                scope.launch {
+                    val result=withContext(Dispatchers.IO) { runCatching { ArixApi.request(api,"/groups/$groupId/admin","POST",JSONObject().put("uid",uid),token) } }
+                    result.fold({
+                        groupMembers=groupMembers.map { member ->
+                            when(member.optString("uid")) {
+                                uid -> JSONObject(member.toString()).put("role","admin")
+                                ownUid -> JSONObject(member.toString()).put("role","member")
+                                else -> member
+                            }
+                        }
+                        selected=selected?.copy(role="member")
+                        groups=groups.map { if(it.id==groupId) it.copy(role="member") else it }
+                        transferTarget=null
+                        status="Admin rights transferred. You can now leave."
+                    },{ status="Transfer failed: ${it.message}" })
+                }
+            }) { Text("Transfer",color=GroupGold) }},
+            dismissButton={TextButton(onClick={transferTarget=null}){Text("Cancel",color=GroupMuted)}}
         )
     }
 
