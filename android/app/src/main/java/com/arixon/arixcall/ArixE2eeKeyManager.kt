@@ -6,6 +6,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.signal.libsignal.protocol.IdentityKeyPair
 import org.signal.libsignal.protocol.ecc.ECKeyPair
+import org.signal.libsignal.protocol.kem.KEMKeyPair
+import org.signal.libsignal.protocol.kem.KEMKeyType
+import org.signal.libsignal.protocol.state.KyberPreKeyRecord
 import org.signal.libsignal.protocol.state.PreKeyRecord
 import org.signal.libsignal.protocol.state.SignedPreKeyRecord
 import java.security.SecureRandom
@@ -21,6 +24,7 @@ internal object ArixE2eeKeyManager {
     private const val STATE_KEY = "arix_e2ee_state_v1"
     private const val BATCH_SIZE = 20
     private const val LOW_WATERMARK = 10
+    private const val KYBER_PREKEY_ID = 1
 
     private fun b64(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.NO_WRAP)
 
@@ -50,9 +54,24 @@ internal object ArixE2eeKeyManager {
             .put("identity_pair", b64(identity.serialize()))
             .put("signed_prekey_id", signedId)
             .put("signed_prekey_record", b64(signedRecord.serialize()))
+            .put("kyber_prekey_id", KYBER_PREKEY_ID)
+            .put("kyber_prekey_record", createKyberRecord(identity, KYBER_PREKEY_ID))
             .put("next_prekey_id", 1)
             .put("pending_prekeys", JSONArray())
             .put("private_prekeys", JSONArray())
+    }
+
+    private fun createKyberRecord(identity: IdentityKeyPair, keyId: Int): String {
+        val pair = KEMKeyPair.generate(KEMKeyType.KYBER_1024)
+        val signature = identity.getPrivateKey().calculateSignature(pair.publicKey.serialize())
+        return b64(KyberPreKeyRecord(keyId, System.currentTimeMillis(), pair, signature).serialize())
+    }
+
+    private fun ensureKyberRecord(state: JSONObject) {
+        if (state.has("kyber_prekey_record") && state.has("kyber_prekey_id")) return
+        val identity = IdentityKeyPair(Base64.decode(state.getString("identity_pair"), Base64.NO_WRAP))
+        state.put("kyber_prekey_id", KYBER_PREKEY_ID)
+        state.put("kyber_prekey_record", createKyberRecord(identity, KYBER_PREKEY_ID))
     }
 
     private fun makeOneTimePrekeys(state: JSONObject) {
@@ -84,6 +103,7 @@ internal object ArixE2eeKeyManager {
             Base64.decode(state.getString("signed_prekey_record"), Base64.NO_WRAP)
         )
         val pending = state.optJSONArray("pending_prekeys") ?: JSONArray()
+        val kyberRecord = KyberPreKeyRecord(Base64.decode(state.getString("kyber_prekey_record"), Base64.NO_WRAP))
         val oneTime = JSONArray()
         for (i in 0 until pending.length()) {
             val item = pending.getJSONObject(i)
@@ -100,6 +120,9 @@ internal object ArixE2eeKeyManager {
             .put("signed_prekey_id", state.getInt("signed_prekey_id"))
             .put("signed_prekey", b64(signedRecord.getKeyPair().publicKey.serialize()))
             .put("signed_prekey_signature", b64(signedRecord.getSignature()))
+            .put("kyber_prekey_id", state.getInt("kyber_prekey_id"))
+            .put("kyber_prekey", b64(kyberRecord.getKeyPair().publicKey.serialize()))
+            .put("kyber_prekey_signature", b64(kyberRecord.getSignature()))
             .put("one_time_prekeys", oneTime)
         return ArixApi.request(api, "/e2ee/prekeys/publish", "POST", body, token)
     }
@@ -110,6 +133,7 @@ internal object ArixE2eeKeyManager {
         require(token.isNotBlank()) { "Sign in before registering E2EE device keys." }
         require(api.startsWith("https://")) { "A secure HTTPS API URL is required." }
         val state = runCatching { load(context) }.getOrNull() ?: newState(context)
+        ensureKyberRecord(state)
         save(context, state)
 
         // First publish the stable identity/signed-prekey and any keys left pending after a failure.
