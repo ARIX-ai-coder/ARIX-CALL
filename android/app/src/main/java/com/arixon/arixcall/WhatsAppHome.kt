@@ -55,8 +55,8 @@ internal fun ArixCallWhatsAppApp() {
                         }
                         Spacer(Modifier.width(10.dp))
                         Text("ARIX", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 23.sp, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { page = HomePage.SETTINGS }) {
-                            Icon(Icons.Default.Search, contentDescription = "Search", tint = Color.White)
+                        IconButton(onClick = { page = HomePage.CONTACTS }) {
+                            Icon(Icons.Default.Search, contentDescription = "Find ARIX UID", tint = Color.White)
                         }
                         IconButton(onClick = { page = HomePage.SETTINGS }) {
                             Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Color.White)
@@ -72,7 +72,7 @@ internal fun ArixCallWhatsAppApp() {
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        HomePage.entries.filter { it != HomePage.SETTINGS }.forEach { item ->
+                        HomePage.entries.filter { it != HomePage.SETTINGS && it != HomePage.CONTACTS }.forEach { item ->
                             val active = page == item
                             Column(
                                 Modifier.weight(1f).clickable { page = item }.padding(top = 7.dp),
@@ -89,7 +89,7 @@ internal fun ArixCallWhatsAppApp() {
             },
             floatingActionButton = {
                 when (page) {
-                    HomePage.CHATS -> FloatingActionButton(onClick = { page = HomePage.CHATS }, containerColor = ArixGold, contentColor = ArixBg) {
+                    HomePage.CHATS -> FloatingActionButton(onClick = { page = HomePage.CONTACTS }, containerColor = ArixGold, contentColor = ArixBg) {
                         Icon(Icons.Default.Chat, contentDescription = "New chat")
                     }
                     HomePage.UPDATES -> FloatingActionButton(onClick = { showStatusDialog = true }, containerColor = ArixGold, contentColor = ArixBg) {
@@ -115,6 +115,7 @@ internal fun ArixCallWhatsAppApp() {
                         CallScreen(Modifier.fillMaxSize().padding(horizontal = 16.dp))
                     }
                     HomePage.SETTINGS -> YourProfileScreen(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp))
+                    HomePage.CONTACTS -> ContactsScreen(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp))
                 }
             }
         }
