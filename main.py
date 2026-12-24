@@ -24,6 +24,7 @@ rooms: dict[str, set[WebSocket]] = defaultdict(set)
 locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 chat_rooms: dict[str, set[WebSocket]] = defaultdict(set)
 chat_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+chat_socket_users: dict[WebSocket, str] = {}
 
 def db():
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
@@ -406,7 +407,7 @@ async def chat_socket(websocket: WebSocket, room: str):
     sender_arix_id = account["arix_id"]
     recipient_id = conversation["user_b"] if conversation["user_a"] == user_id else conversation["user_a"]
     await websocket.accept()
-    setattr(websocket, "_arix_user_id", user_id)
+    chat_socket_users[websocket] = user_id
     async with chat_locks[room]:
         chat_rooms[room].add(websocket)
     try:
@@ -442,7 +443,7 @@ async def chat_socket(websocket: WebSocket, room: str):
                     sender_id = receipt["sender_id"]
                 async with chat_locks[room]:
                     senders = [peer for peer in chat_rooms[room]
-                               if peer is not websocket and getattr(peer, "_arix_user_id", None) == sender_id]
+                               if peer is not websocket and chat_socket_users.get(peer) == sender_id]
                 status_packet = json.dumps({"type": "delivery", "id": message_id, "status": receipt_status})
                 for sender_socket in senders:
                     try:
@@ -465,7 +466,7 @@ async def chat_socket(websocket: WebSocket, room: str):
                             (msg_id, room, user_id, recipient_id))
             async with chat_locks[room]:
                 peers = [peer for peer in chat_rooms[room]
-                         if peer is not websocket and getattr(peer, "_arix_user_id", None) == recipient_id]
+                         if peer is not websocket and chat_socket_users.get(peer) == recipient_id]
             packet = json.dumps({"type":"message","id":msg_id,"sender":sender_arix_id,
                                  "text":body,"created_at":now,"status":"sent"})
             for peer in peers:
@@ -480,6 +481,7 @@ async def chat_socket(websocket: WebSocket, room: str):
     finally:
         async with chat_locks[room]:
             chat_rooms[room].discard(websocket)
+            chat_socket_users.pop(websocket, None)
             if not chat_rooms[room]:
                 chat_rooms.pop(room, None)
                 chat_locks.pop(room, None)
