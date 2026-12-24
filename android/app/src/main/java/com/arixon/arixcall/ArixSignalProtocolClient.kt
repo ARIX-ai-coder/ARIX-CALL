@@ -85,7 +85,7 @@ internal object ArixSignalProtocolClient {
             kyberPublic,
             kyberSignature
         )
-        SessionBuilder(store, remote, local).process(bundle)
+        SessionBuilder(store, store, store, store, remote).process(bundle)
     }
 
     fun encrypt(
@@ -98,7 +98,7 @@ internal object ArixSignalProtocolClient {
         val store = ArixSignalProtocolStore.open(context)
         val (local, remote) = addresses(localUid, peerUid)
         require(store.containsSession(remote)) { "Secure session is not established yet." }
-        val encrypted = SessionCipher(store, local, remote).encrypt(plaintext.toByteArray(Charsets.UTF_8))
+        val encrypted = SessionCipher(store, store, store, store, store, remote).encrypt(plaintext.toByteArray(Charsets.UTF_8))
         val serialized = encrypted.serialize()
         return encode(byteArrayOf(encrypted.type.toByte()) + serialized)
     }
