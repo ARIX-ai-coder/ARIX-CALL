@@ -67,7 +67,11 @@ internal fun ChatScreen(modifier:Modifier=Modifier) {
                         when(packet.optString("type")) {
                             "message" -> {
                                 val item=ArixChatMessage(packet.optString("id"),packet.optString("sender"),packet.optString("text"),packet.optLong("created_at"),packet.optString("status","delivered"))
-                                handler.post { addMessage(item) }
+                                handler.post {
+                                    addMessage(item)
+                                    // This chat screen is visible: acknowledge receipt/read to the sender.
+                                    webSocket.send(JSONObject().put("type","ack").put("id",item.id).put("status","read").toString())
+                                }
                             }
                             "delivery" -> {
                                 val messageId=packet.optString("id")
@@ -121,7 +125,7 @@ internal fun ChatScreen(modifier:Modifier=Modifier) {
                                 val array=payload.optJSONArray("messages")?:JSONArray()
                                 for(i in 0 until array.length()) {
                                     val m=array.optJSONObject(i)?:continue
-                                    addMessage(ArixChatMessage(m.optString("id"),m.optString("sender"),m.optString("text"),m.optLong("created_at"),if(m.optString("sender").equals(ownId,ignoreCase=true)) "sent" else "delivered"))
+                                    addMessage(ArixChatMessage(m.optString("id"),m.optString("sender"),m.optString("text"),m.optLong("created_at"),m.optString("status",if(m.optString("sender").equals(ownId,ignoreCase=true)) "sent" else "read")))
                                 }
                             }.onFailure { status="Conversation opened; history unavailable: ${it.message}" }
                         }
@@ -148,7 +152,7 @@ internal fun ChatScreen(modifier:Modifier=Modifier) {
                             Column(Modifier.padding(horizontal=13.dp,vertical=10.dp)) {
                                 if(!mine) Text("@${message.sender}",color=ChatGold,fontSize=10.sp,fontWeight=FontWeight.Bold)
                                 Text(message.text,color=Color.White,fontSize=14.sp)
-                                Text(if(mine) if(message.status=="delivered") "Delivered" else "Sent" else "Received",color=ChatMuted,fontSize=9.sp)
+                                Text(if(mine) when(message.status) { "read" -> "Read"; "delivered" -> "Delivered"; else -> "Sent" } else "Received",color=ChatMuted,fontSize=9.sp)
                             }
                         }
                     }

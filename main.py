@@ -66,6 +66,10 @@ def init_db():
         con.execute("""CREATE TABLE IF NOT EXISTS chat_messages(
           id TEXT PRIMARY KEY, room TEXT NOT NULL, sender TEXT NOT NULL,
           body TEXT NOT NULL, created_at INTEGER NOT NULL)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS chat_message_receipts(
+          message_id TEXT PRIMARY KEY, room TEXT NOT NULL, sender_id TEXT NOT NULL,
+          recipient_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'sent',
+          delivered_at INTEGER, read_at INTEGER)""")
 
 def b64e(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
@@ -292,10 +296,12 @@ def require_chat_member(room: str, user_id: str):
 def chat_history(room: str, user=Depends(current_user), limit: int = 100):
     require_chat_member(room, user["id"])
     with db() as con:
-        rows = con.execute("""SELECT m.id,u.arix_id AS sender,m.body AS text,m.created_at
+        rows = con.execute("""SELECT m.id,u.arix_id AS sender,m.body AS text,m.created_at,
+                              CASE WHEN m.sender=? THEN COALESCE(r.status,'sent') ELSE 'read' END AS status
                               FROM chat_messages m JOIN users u ON u.id=m.sender
+                              LEFT JOIN chat_message_receipts r ON r.message_id=m.id
                               WHERE m.room=? ORDER BY m.created_at ASC LIMIT ?""",
-                           (room, max(1, min(limit, 200)))).fetchall()
+                           (user["id"], room, max(1, min(limit, 200)))).fetchall()
     return {"messages": [dict(row) for row in rows]}
 
 @app.post("/messages")
@@ -393,8 +399,14 @@ async def chat_socket(websocket: WebSocket, room: str):
         return
     with db() as con:
         account = con.execute("SELECT arix_id FROM users WHERE id=?", (user_id,)).fetchone()
-    sender_arix_id = account["arix_id"] if account else user_id
+        conversation = con.execute("SELECT user_a,user_b FROM conversations WHERE room=?", (room,)).fetchone()
+    if not account or not conversation:
+        await websocket.close(code=1008, reason="Account or conversation unavailable")
+        return
+    sender_arix_id = account["arix_id"]
+    recipient_id = conversation["user_b"] if conversation["user_a"] == user_id else conversation["user_a"]
     await websocket.accept()
+    setattr(websocket, "_arix_user_id", user_id)
     async with chat_locks[room]:
         chat_rooms[room].add(websocket)
     try:
@@ -404,29 +416,65 @@ async def chat_socket(websocket: WebSocket, room: str):
                 continue
             try:
                 data = json.loads(raw)
-                body = data["text"]
-                if not isinstance(body, str) or not body.strip() or len(body) > 4000:
-                    continue
-                body = body.strip()
+                packet_type = data.get("type", "message") if isinstance(data, dict) else ""
             except Exception:
                 continue
+
+            if packet_type == "ack":
+                message_id = str(data.get("id", ""))
+                receipt_status = data.get("status", "delivered")
+                if receipt_status not in {"delivered", "read"} or not message_id:
+                    continue
+                now = int(time.time())
+                with db() as con:
+                    receipt = con.execute(
+                        "SELECT sender_id FROM chat_message_receipts WHERE message_id=? AND room=? AND recipient_id=?",
+                        (message_id, room, user_id)
+                    ).fetchone()
+                    if receipt is None:
+                        continue
+                    if receipt_status == "read":
+                        con.execute("UPDATE chat_message_receipts SET status='read', delivered_at=COALESCE(delivered_at,?), read_at=? WHERE message_id=?",
+                                    (now, now, message_id))
+                    else:
+                        con.execute("UPDATE chat_message_receipts SET status=CASE WHEN status='read' THEN 'read' ELSE 'delivered' END, delivered_at=COALESCE(delivered_at,?) WHERE message_id=?",
+                                    (now, message_id))
+                    sender_id = receipt["sender_id"]
+                async with chat_locks[room]:
+                    senders = [peer for peer in chat_rooms[room]
+                               if peer is not websocket and getattr(peer, "_arix_user_id", None) == sender_id]
+                status_packet = json.dumps({"type": "delivery", "id": message_id, "status": receipt_status})
+                for sender_socket in senders:
+                    try:
+                        await sender_socket.send_text(status_packet)
+                    except Exception:
+                        pass
+                continue
+
+            if packet_type != "message":
+                continue
+            body = data.get("text", "")
+            if not isinstance(body, str) or not body.strip() or len(body) > 4000:
+                continue
+            body = body.strip()
             msg_id = secrets.token_urlsafe(16)
             now = int(time.time())
             with db() as con:
                 con.execute("INSERT INTO chat_messages VALUES(?,?,?,?,?)", (msg_id, room, user_id, body, now))
+                con.execute("INSERT INTO chat_message_receipts(message_id,room,sender_id,recipient_id,status) VALUES(?,?,?,?, 'sent')",
+                            (msg_id, room, user_id, recipient_id))
             async with chat_locks[room]:
-                peers = [p for p in chat_rooms[room] if p is not websocket]
-            delivered = False
+                peers = [peer for peer in chat_rooms[room]
+                         if peer is not websocket and getattr(peer, "_arix_user_id", None) == recipient_id]
             packet = json.dumps({"type":"message","id":msg_id,"sender":sender_arix_id,
-                                 "text":body,"created_at":now,"status":"delivered"})
+                                 "text":body,"created_at":now,"status":"sent"})
             for peer in peers:
                 try:
                     await peer.send_text(packet)
-                    delivered = True
                 except Exception:
                     pass
             await websocket.send_text(json.dumps({"type":"message","id":msg_id,"sender":sender_arix_id,
-                "text":body,"created_at":now,"status":"delivered" if delivered else "sent"}))
+                "text":body,"created_at":now,"status":"sent"}))
     except WebSocketDisconnect:
         pass
     finally:
