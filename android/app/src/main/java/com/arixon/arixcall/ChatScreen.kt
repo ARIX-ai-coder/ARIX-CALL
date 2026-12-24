@@ -54,6 +54,17 @@ internal fun ChatScreen(modifier:Modifier=Modifier) {
     var socket by remember { mutableStateOf<WebSocket?>(null) }
     val messages=remember { mutableStateListOf<ArixChatMessage>() }
     fun addMessage(item:ArixChatMessage) { if(messages.none { it.id==item.id }) messages.add(item) }
+    var e2eeKeyStatus by remember { mutableStateOf("Device encryption keys not registered yet.") }
+
+    LaunchedEffect(token, apiUrl) {
+        if (token.isNotBlank() && apiUrl.startsWith("https://")) {
+            e2eeKeyStatus = "Registering device identity and public prekeys..."
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ArixE2eeKeyManager.ensurePublished(context, apiUrl, token) }
+            }
+            e2eeKeyStatus = result.fold({ it }, { "E2EE key registration failed: " + (it.message ?: "unknown error") })
+        }
+    }
 
     DisposableEffect(room,token,apiUrl) {
         if(room.isNotBlank() && token.isNotBlank() && apiUrl.startsWith("https://")) {
@@ -95,6 +106,7 @@ internal fun ChatScreen(modifier:Modifier=Modifier) {
 
     Column(modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         Text("REAL-TIME ARIX CHAT",color=ChatGold,fontSize=11.sp,letterSpacing=1.8.sp,fontWeight=FontWeight.Bold)
+        Text(e2eeKeyStatus,color=ChatMuted,fontSize=10.sp)
         if(token.isBlank()) {
             Surface(color=ChatPanel,shape=RoundedCornerShape(16.dp),modifier=Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
