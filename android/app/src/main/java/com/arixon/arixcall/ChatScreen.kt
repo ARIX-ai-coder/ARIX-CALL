@@ -55,6 +55,10 @@ internal fun ChatScreen(modifier:Modifier=Modifier) {
     val messages=remember { mutableStateListOf<ArixChatMessage>() }
     fun addMessage(item:ArixChatMessage) { if(messages.none { it.id==item.id }) messages.add(item) }
     var e2eeKeyStatus by remember { mutableStateOf("Device encryption keys not registered yet.") }
+    var identityFingerprint by remember { mutableStateOf("") }
+    var identityDeviceId by remember { mutableStateOf("") }
+    var identityStatus by remember { mutableStateOf("Contact identity has not been checked.") }
+    var identityCanPin by remember { mutableStateOf(false) }
 
     LaunchedEffect(token, apiUrl) {
         if (token.isNotBlank() && apiUrl.startsWith("https://")) {
@@ -66,6 +70,39 @@ internal fun ChatScreen(modifier:Modifier=Modifier) {
         }
     }
 
+    LaunchedEffect(room, peerInput, token, apiUrl) {
+        if (room.isNotBlank() && peerInput.length == 10 && token.isNotBlank() && apiUrl.startsWith("https://")) {
+            identityStatus = "Checking contact device identity..."
+            identityCanPin = false
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val response = ArixApi.request(apiUrl, "/e2ee/devices/" + peerInput, "GET", token = token)
+                    val devices = response.optJSONArray("devices") ?: JSONArray()
+                    require(devices.length() > 0) { "Contact has not registered an E2EE device yet." }
+                    val device = devices.getJSONObject(0)
+                    val deviceId = device.getString("device_id")
+                    val fingerprint = ArixIdentityVerification.fingerprint(device.getString("identity_key"))
+                    Triple(deviceId, fingerprint, ArixIdentityVerification.pinnedFingerprint(context, peerInput, deviceId))
+                }
+            }
+            result.fold({ resultValue ->
+                val deviceId = resultValue.first
+                val fingerprint = resultValue.second
+                val pinned = resultValue.third
+                identityDeviceId = deviceId
+                identityFingerprint = fingerprint
+                identityCanPin = true
+                identityStatus = when {
+                    pinned == null -> "New identity. Compare this fingerprint with your contact before trusting it."
+                    pinned == fingerprint -> "Verified identity: fingerprint matches your saved record."
+                    else -> "WARNING: Identity key changed. Do not trust it until you verify the new fingerprint independently."
+                }
+            }, { error ->
+                identityFingerprint = ""
+                identityStatus = "Identity check unavailable: " + (error.message ?: "unknown error")
+            })
+        }
+    }
     DisposableEffect(room,token,apiUrl) {
         if(room.isNotBlank() && token.isNotBlank() && apiUrl.startsWith("https://")) {
             val wsBase=apiUrl.trimEnd('/').replaceFirst("https://","wss://")
@@ -155,6 +192,23 @@ internal fun ChatScreen(modifier:Modifier=Modifier) {
                     Text(status,color=ChatMuted,fontSize=11.sp)
                 }
                 TextButton(onClick={socket?.close(1000,"back");socket=null;room="";messages.clear();status="Choose a contact."}) { Text("Back",color=ChatGold) }
+            }
+            Surface(color=ChatPanel, shape=RoundedCornerShape(12.dp), modifier=Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Text("CONTACT IDENTITY • SHA-256", color=ChatGold, fontSize=10.sp, fontWeight=FontWeight.Bold)
+                    Text(identityStatus, color=if(identityStatus.startsWith("WARNING")) Color(0xFFFFB36B) else ChatMuted, fontSize=11.sp)
+                    if (identityFingerprint.isNotBlank()) {
+                        Text(identityFingerprint, color=Color.White, fontSize=11.sp, fontWeight=FontWeight.Medium)
+                        Text("Compare the full code with your contact through a separate trusted channel. Never approve a changed key just to clear the warning.", color=ChatMuted, fontSize=10.sp)
+                    }
+                    if (identityCanPin && !identityStatus.startsWith("Verified identity")) {
+                        TextButton(onClick={
+                            runCatching { ArixIdentityVerification.pin(context, peerInput, identityDeviceId, identityFingerprint) }
+                                .onSuccess { identityStatus = "Identity fingerprint saved as manually verified." }
+                                .onFailure { error -> identityStatus = "Could not save verification: " + (error.message ?: "unknown error") }
+                        }) { Text("I compared it and verified this identity", color=ChatGold) }
+                    }
+                }
             }
             LazyColumn(modifier=Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 items(messages,key={it.id}) { message->
