@@ -25,6 +25,8 @@ locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 chat_rooms: dict[str, set[WebSocket]] = defaultdict(set)
 chat_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 chat_socket_users: dict[WebSocket, str] = {}
+group_rooms: dict[str, set[WebSocket]] = defaultdict(set)
+group_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 def db():
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
@@ -140,6 +142,16 @@ class ContactRequestBody(BaseModel):
 
 class ContactDecision(BaseModel):
     request_id: str = Field(min_length=10, max_length=64)
+
+class GroupCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=50)
+    member_uids: list[str] = Field(default_factory=list, max_length=50)
+
+class GroupMemberAdd(BaseModel):
+    uid: str = Field(min_length=10, max_length=10, pattern=r"^[0-9]{10}$")
+
+class GroupRename(BaseModel):
+    name: str = Field(min_length=1, max_length=50)
 
 @app.get("/health")
 def health():
@@ -288,6 +300,135 @@ def reject_contact(data: ContactDecision, user=Depends(current_user)):
         if cur.rowcount != 1: raise HTTPException(404,"Pending request not found")
     return {"status":"rejected"}
 
+
+def require_group_member(group_id: str, user_id: str):
+    with db() as con:
+        row = con.execute("SELECT role FROM group_members WHERE group_id=? AND user_id=?", (group_id, user_id)).fetchone()
+    if row is None:
+        raise HTTPException(403, "You are not a member of this group")
+    return row["role"]
+
+@app.post("/groups")
+def create_group(data: GroupCreate, user=Depends(current_user)):
+    name = data.name.strip()
+    if not name:
+        raise HTTPException(400, "Group name is required")
+    uids = list(dict.fromkeys(uid.strip() for uid in data.member_uids))
+    if len(uids) > 50 or any(not re.fullmatch(r"[0-9]{10}", uid) for uid in uids):
+        raise HTTPException(400, "Each member must have a valid 10-digit UID")
+    if user["uid"] in uids:
+        uids.remove(user["uid"])
+    group_id = secrets.token_urlsafe(18)
+    now = int(time.time())
+    with db() as con:
+        invitees = []
+        for uid in uids:
+            peer = con.execute("SELECT id,uid,display_name FROM users WHERE uid=?", (uid,)).fetchone()
+            if peer is None:
+                raise HTTPException(404, f"UID {uid} was not found")
+            accepted = con.execute("""SELECT 1 FROM contact_requests WHERE status='accepted' AND
+              ((requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?))""",
+              (user["id"], peer["id"], peer["id"], user["id"])).fetchone()
+            if accepted is None:
+                raise HTTPException(403, f"Contact request must be accepted before adding UID {uid}")
+            invitees.append(peer)
+        con.execute("INSERT INTO arix_groups(id,name,admin_id,created_at) VALUES(?,?,?,?)",
+                    (group_id, name, user["id"], now))
+        con.execute("INSERT INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,'admin',?)",
+                    (group_id, user["id"], now))
+        for peer in invitees:
+            con.execute("INSERT INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,'member',?)",
+                        (group_id, peer["id"], now))
+    return {"group_id": group_id, "name": name, "member_count": len(invitees) + 1, "role": "admin"}
+
+@app.get("/groups")
+def list_groups(user=Depends(current_user)):
+    with db() as con:
+        rows = con.execute("""SELECT g.id,g.name,g.admin_id,gm.role,g.created_at,
+          (SELECT COUNT(*) FROM group_members x WHERE x.group_id=g.id) AS member_count
+          FROM arix_groups g JOIN group_members gm ON gm.group_id=g.id
+          WHERE gm.user_id=? ORDER BY g.created_at DESC""", (user["id"],)).fetchall()
+    return {"groups": [dict(row) for row in rows]}
+
+@app.get("/groups/{group_id}/members")
+def list_group_members(group_id: str, user=Depends(current_user)):
+    require_group_member(group_id, user["id"])
+    with db() as con:
+        rows = con.execute("""SELECT u.uid,u.display_name,gm.role,gm.joined_at
+          FROM group_members gm JOIN users u ON u.id=gm.user_id
+          WHERE gm.group_id=? ORDER BY CASE gm.role WHEN 'admin' THEN 0 ELSE 1 END,gm.joined_at""",
+          (group_id,)).fetchall()
+    return {"members": [dict(row) for row in rows]}
+
+@app.post("/groups/{group_id}/members")
+def add_group_member(group_id: str, data: GroupMemberAdd, user=Depends(current_user)):
+    role = require_group_member(group_id, user["id"])
+    if role != "admin":
+        raise HTTPException(403, "Only the group admin can add members")
+    with db() as con:
+        group = con.execute("SELECT admin_id FROM arix_groups WHERE id=?", (group_id,)).fetchone()
+        peer = con.execute("SELECT id,uid,display_name FROM users WHERE uid=?", (data.uid,)).fetchone()
+        if group is None:
+            raise HTTPException(404, "Group not found")
+        if peer is None:
+            raise HTTPException(404, "UID not found")
+        if peer["id"] == user["id"]:
+            raise HTTPException(400, "You are already in this group")
+        accepted = con.execute("""SELECT 1 FROM contact_requests WHERE status='accepted' AND
+          ((requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?))""",
+          (user["id"], peer["id"], peer["id"], user["id"])).fetchone()
+        if accepted is None:
+            raise HTTPException(403, "Accept the contact request before adding this member")
+        try:
+            con.execute("INSERT INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,'member',?)",
+                        (group_id, peer["id"], int(time.time())))
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "User is already a group member")
+    return {"status": "added", "uid": peer["uid"], "display_name": peer["display_name"]}
+
+@app.delete("/groups/{group_id}/members/{uid}")
+def remove_group_member(group_id: str, uid: str, user=Depends(current_user)):
+    role = require_group_member(group_id, user["id"])
+    with db() as con:
+        target = con.execute("SELECT id FROM users WHERE uid=?", (uid,)).fetchone()
+        group = con.execute("SELECT admin_id FROM arix_groups WHERE id=?", (group_id,)).fetchone()
+        if target is None:
+            raise HTTPException(404, "UID not found")
+        if group is None:
+            raise HTTPException(404, "Group not found")
+        if role != "admin" and target["id"] != user["id"]:
+            raise HTTPException(403, "Only the admin can remove another member")
+        if target["id"] == user["id"]:
+            raise HTTPException(400, "The group admin cannot leave until admin transfer is supported")
+        if target["id"] == group["admin_id"]:
+            raise HTTPException(400, "The group admin cannot be removed")
+        cur = con.execute("DELETE FROM group_members WHERE group_id=? AND user_id=?", (group_id, target["id"]))
+        if cur.rowcount != 1:
+            raise HTTPException(404, "Group member not found")
+    return {"status": "removed"}
+
+@app.patch("/groups/{group_id}")
+def rename_group(group_id: str, data: GroupRename, user=Depends(current_user)):
+    if require_group_member(group_id, user["id"]) != "admin":
+        raise HTTPException(403, "Only the group admin can rename this group")
+    name = data.name.strip()
+    if not name:
+        raise HTTPException(400, "Group name is required")
+    with db() as con:
+        con.execute("UPDATE arix_groups SET name=? WHERE id=?", (name, group_id))
+    return {"status": "renamed", "name": name}
+
+@app.get("/groups/{group_id}/messages")
+def group_message_history(group_id: str, user=Depends(current_user), limit: int = 100):
+    require_group_member(group_id, user["id"])
+    with db() as con:
+        rows = con.execute("""SELECT gm.id,u.uid AS sender_uid,u.display_name AS sender_name,
+          gm.body AS text,gm.created_at FROM group_messages gm
+          JOIN users u ON u.id=gm.sender_id WHERE gm.group_id=?
+          ORDER BY gm.created_at ASC LIMIT ?""", (group_id, max(1, min(limit, 200)))).fetchall()
+    return {"messages": [dict(row) for row in rows]}
+
+
 @app.post("/chats/open")
 def open_chat(data: OpenChat, user=Depends(current_user)):
     with db() as con:
@@ -397,6 +538,69 @@ async def signaling(websocket: WebSocket, room: str):
         await websocket.close(code=1008, reason="Authentication required")
         return
     await relay(websocket, room, {"offer","answer","ice","hangup","ping"}, rooms, locks)
+
+
+@app.websocket("/ws/group/{group_id}")
+async def group_chat_socket(websocket: WebSocket, group_id: str):
+    authorization = websocket.headers.get("authorization", "")
+    token = authorization[7:] if authorization.startswith("Bearer ") else ""
+    try:
+        user_id = verify_token(token)
+        require_group_member(group_id, user_id)
+    except HTTPException:
+        await websocket.close(code=1008, reason="Authentication or group membership required")
+        return
+    with db() as con:
+        sender = con.execute("SELECT uid,display_name FROM users WHERE id=?", (user_id,)).fetchone()
+    if sender is None:
+        await websocket.close(code=1008, reason="Account unavailable")
+        return
+    await websocket.accept()
+    async with group_locks[group_id]:
+        group_rooms[group_id].add(websocket)
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            if len(raw) > 12000:
+                continue
+            try:
+                packet = json.loads(raw)
+            except Exception:
+                continue
+            if not isinstance(packet, dict) or packet.get("type", "message") != "message":
+                continue
+            body = packet.get("text", "")
+            if not isinstance(body, str) or not body.strip() or len(body) > 4000:
+                continue
+            body = body.strip()
+            message_id = secrets.token_urlsafe(16)
+            now = int(time.time())
+            with db() as con:
+                member = con.execute("SELECT 1 FROM group_members WHERE group_id=? AND user_id=?",
+                                     (group_id, user_id)).fetchone()
+                if member is None:
+                    await websocket.close(code=1008, reason="Group membership revoked")
+                    return
+                con.execute("INSERT INTO group_messages(id,group_id,sender_id,body,created_at) VALUES(?,?,?,?,?)",
+                            (message_id, group_id, user_id, body, now))
+            outgoing = json.dumps({"type":"message","id":message_id,"sender_uid":sender["uid"],
+                                   "sender_name":sender["display_name"],"text":body,"created_at":now})
+            async with group_locks[group_id]:
+                peers = list(group_rooms[group_id])
+            for peer in peers:
+                try:
+                    await peer.send_text(outgoing)
+                except Exception:
+                    pass
+    except WebSocketDisconnect:
+        pass
+    finally:
+        async with group_locks[group_id]:
+            group_rooms[group_id].discard(websocket)
+            if not group_rooms[group_id]:
+                group_rooms.pop(group_id, None)
+                group_locks.pop(group_id, None)
+
 
 @app.websocket("/ws/chat/{room}")
 async def chat_socket(websocket: WebSocket, room: str):
