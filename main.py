@@ -757,3 +757,8 @@ async def chat_socket(websocket: WebSocket, room: str):
             if not chat_rooms[room]:
                 chat_rooms.pop(room, None)
                 chat_locks.pop(room, None)
+
+
+# Register the public-key directory after core auth/database helpers are defined.
+from e2ee_routes import router as e2ee_router
+app.include_router(e2ee_router)
