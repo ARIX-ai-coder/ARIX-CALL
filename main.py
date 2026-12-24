@@ -761,4 +761,6 @@ async def chat_socket(websocket: WebSocket, room: str):
 
 # Register the public-key directory after core auth/database helpers are defined.
 from e2ee_routes import router as e2ee_router
+from e2ee_message_routes import router as e2ee_message_router
 app.include_router(e2ee_router)
+app.include_router(e2ee_message_router)
