@@ -52,8 +52,8 @@ class PublishPreKeys(BaseModel):
 
     @field_validator("identity_key", "signed_prekey", "signed_prekey_signature", "kyber_prekey", "kyber_prekey_signature")
     @classmethod
-    def validate_key_blobs(cls, value: str) -> str:
-        return _validate_public_blob(value)
+    def validate_key_blobs(cls, value: Optional[str]) -> Optional[str]:
+        return _validate_public_blob(value) if value is not None else None
 
 
 class RevokeDevice(BaseModel):
