@@ -56,6 +56,8 @@ internal fun GroupChatScreen(modifier:Modifier=Modifier) {
     var memberUids by remember { mutableStateOf("") }
     var showAddMember by remember { mutableStateOf(false) }
     var addUid by remember { mutableStateOf("") }
+    var showRename by remember { mutableStateOf(false) }
+    var renameName by remember { mutableStateOf("") }
     var socket by remember { mutableStateOf<WebSocket?>(null) }
 
     fun refreshGroups() {
@@ -142,8 +144,7 @@ internal fun GroupChatScreen(modifier:Modifier=Modifier) {
                     items(groups,key={it.id}) { group ->
                         Surface(color=GroupPanel,shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth()) {
                             Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(group.name,color=Color.White,fontWeight=FontWeight.Bold,fontSize=16.sp)
+                                Column(Modifier.weight(1f)) {                                    Text(group.name,color=Color.White,fontWeight=FontWeight.Bold,fontSize=16.sp)
                                     Text("${group.members} members • ${group.role}",color=GroupMuted,fontSize=11.sp)
                                 }
                                 TextButton(onClick={openGroup(group)}) { Text("Open",color=GroupGold) }
@@ -159,7 +160,10 @@ internal fun GroupChatScreen(modifier:Modifier=Modifier) {
                     Text(group.name,color=Color.White,fontWeight=FontWeight.Bold,fontSize=18.sp)
                     Text("${group.members} members • ${group.role} • $status",color=GroupMuted,fontSize=10.sp)
                 }
-                if(group.role=="admin") TextButton(onClick={showAddMember=true}) { Text("Add member",color=GroupGold) }
+                if(group.role=="admin") {
+                    TextButton(onClick={renameName=group.name;showRename=true}) { Text("Rename",color=GroupGold) }
+                    TextButton(onClick={showAddMember=true}) { Text("Add member",color=GroupGold) }
+                }
                 TextButton(onClick={selected=null;messages.clear();refreshGroups()}) { Text("Back",color=GroupGold) }
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -235,4 +239,28 @@ internal fun GroupChatScreen(modifier:Modifier=Modifier) {
             dismissButton={TextButton(onClick={showAddMember=false}){Text("Cancel",color=GroupMuted)}}
         )
     }
+
+    if(showRename && selected!=null) {
+        AlertDialog(onDismissRequest={showRename=false},containerColor=GroupPanel,
+            title={Text("Rename group",color=Color.White)},
+            text={OutlinedTextField(value=renameName,onValueChange={renameName=it.take(50)},label={Text("New group name")},singleLine=true)},
+            confirmButton={TextButton(enabled=!busy&&renameName.isNotBlank(),onClick={
+                busy=true
+                val groupId=selected!!.id
+                scope.launch {
+                    val result=withContext(Dispatchers.IO){runCatching{ArixApi.request(api,"/groups/$groupId","PATCH",JSONObject().put("name",renameName.trim()),token)}}
+                    busy=false
+                    result.fold({response->
+                        val newName=response.optString("name",renameName.trim())
+                        selected=selected?.copy(name=newName)
+                        groups=groups.map{if(it.id==groupId) it.copy(name=newName) else it}
+                        status="Group renamed."
+                        showRename=false
+                    },{status="Rename failed: ${it.message}"})
+                }
+            }){Text("Save",color=GroupGold)}},
+            dismissButton={TextButton(onClick={showRename=false}){Text("Cancel",color=GroupMuted)}}
+        )
+    }
+
 }
