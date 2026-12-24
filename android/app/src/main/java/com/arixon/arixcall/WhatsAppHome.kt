@@ -18,6 +18,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val ArixBg = Color(0xFF090B0A)
 private val ArixSurface = Color(0xFF151916)
@@ -31,6 +34,19 @@ private enum class HomePage(val label: String) {
 
 @Composable
 internal fun ArixCallWhatsAppApp() {
+    val appContext = LocalContext.current
+    val appPrefs = remember { appContext.getSharedPreferences("arix_call_local", android.content.Context.MODE_PRIVATE) }
+    val account = remember { runCatching { org.json.JSONObject(LocalVault.decrypt(appContext, appPrefs.getString("arix_account_encrypted", null)) ?: "{}") }.getOrNull() }
+    val authToken = account?.optString("token", "").orEmpty()
+    val apiBase = appPrefs.getString("arix_api_url", "").orEmpty()
+    LaunchedEffect(authToken, apiBase) {
+        while (authToken.isNotBlank() && apiBase.startsWith("https://")) {
+            withContext(Dispatchers.IO) {
+                runCatching { ArixApi.request(apiBase, "/presence/heartbeat", "POST", org.json.JSONObject(), authToken) }
+            }
+            kotlinx.coroutines.delay(30_000)
+        }
+    }
     var page by remember { mutableStateOf(HomePage.CHATS) }
     var showMenu by remember { mutableStateOf(false) }
     var showStatusDialog by remember { mutableStateOf(false) }
