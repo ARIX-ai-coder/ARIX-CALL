@@ -30,6 +30,7 @@ internal object ArixIdentityVerification {
         require(deviceId.isNotBlank() && fingerprint.isNotBlank()) { "Missing identity information" }
         val pins = load(context).put("$uid:$deviceId", fingerprint)
         val encrypted = LocalVault.encrypt(context, pins.toString()) ?: error("Could not protect the verified identity record")
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(PIN_KEY, encrypted).apply()\n        ArixSignalProtocolStore.open(context).pinPeer(uid, identityKeyBase64)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(PIN_KEY, encrypted).apply()
+        ArixSignalProtocolStore.open(context).pinPeer(uid, identityKeyBase64)
     }
 }
