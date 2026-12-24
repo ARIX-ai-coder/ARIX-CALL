@@ -164,6 +164,9 @@ class GroupMemberAdd(BaseModel):
 class GroupRename(BaseModel):
     name: str = Field(min_length=1, max_length=50)
 
+class GroupAdminTransfer(BaseModel):
+    uid: str = Field(min_length=10, max_length=10, pattern=r"^[0-9]{10}$")
+
 @app.get("/health")
 def health():
     return {"service": "arix-call-api", "status": "ok", "version": "0.3.0"}
@@ -429,6 +432,24 @@ async def remove_group_member(group_id: str, uid: str, user=Depends(current_user
             except Exception:
                 group_rooms[group_id].discard(peer)
     return {"status": "removed"}
+
+@app.post("/groups/{group_id}/admin")
+def transfer_group_admin(group_id: str, data: GroupAdminTransfer, user=Depends(current_user)):
+    if require_group_member(group_id, user["id"]) != "admin":
+        raise HTTPException(403, "Only the current admin can transfer admin rights")
+    with db() as con:
+        target = con.execute("""SELECT u.id,u.uid,u.display_name FROM users u
+                                JOIN group_members gm ON gm.user_id=u.id
+                                WHERE gm.group_id=? AND u.uid=?""", (group_id, data.uid)).fetchone()
+        if target is None:
+            raise HTTPException(404, "The new admin must already be a group member")
+        con.execute("UPDATE group_members SET role='member' WHERE group_id=? AND user_id=?",
+                    (group_id, user["id"]))
+        con.execute("UPDATE group_members SET role='admin' WHERE group_id=? AND user_id=?",
+                    (group_id, target["id"]))
+        con.execute("UPDATE arix_groups SET admin_id=? WHERE id=?", (target["id"], group_id))
+    return {"status":"transferred","new_admin_uid":target["uid"],"new_admin_name":target["display_name"]}
+
 
 @app.patch("/groups/{group_id}")
 def rename_group(group_id: str, data: GroupRename, user=Depends(current_user)):
