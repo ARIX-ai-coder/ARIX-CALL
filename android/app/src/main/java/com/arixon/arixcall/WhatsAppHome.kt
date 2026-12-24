@@ -189,10 +189,7 @@ private fun UpdatesPage(statuses: List<String>, onAdd: () -> Unit) {
 
 @Composable
 private fun CommunitiesPage() {
-    Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Bring groups together", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        EmptyFeatureCard("Communities are being prepared", "The interface entry is ready. Community creation, group membership, announcements and admin controls need the server and messaging implementation before they can work.")
-    }
+    GroupChatScreen(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp))
 }
 
 @Composable
