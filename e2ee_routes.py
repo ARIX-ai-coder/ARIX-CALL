@@ -45,9 +45,12 @@ class PublishPreKeys(BaseModel):
     signed_prekey_id: int = Field(ge=0, le=2147483647)
     signed_prekey: str = Field(min_length=40, max_length=256)
     signed_prekey_signature: str = Field(min_length=40, max_length=256)
+    kyber_prekey_id: Optional[int] = Field(default=None, ge=0, le=2147483647)
+    kyber_prekey: Optional[str] = Field(default=None, min_length=40, max_length=2048)
+    kyber_prekey_signature: Optional[str] = Field(default=None, min_length=40, max_length=256)
     one_time_prekeys: list[OneTimePreKey] = Field(default_factory=list, max_length=100)
 
-    @field_validator("identity_key", "signed_prekey", "signed_prekey_signature")
+    @field_validator("identity_key", "signed_prekey", "signed_prekey_signature", "kyber_prekey", "kyber_prekey_signature")
     @classmethod
     def validate_key_blobs(cls, value: str) -> str:
         return _validate_public_blob(value)
@@ -74,8 +77,13 @@ def _ensure_tables(con) -> None:
           user_id TEXT NOT NULL, device_id TEXT NOT NULL, registration_id INTEGER NOT NULL,
           identity_key TEXT NOT NULL, signed_prekey_id INTEGER NOT NULL,
           signed_prekey TEXT NOT NULL, signed_prekey_signature TEXT NOT NULL,
+          kyber_prekey_id INTEGER, kyber_prekey TEXT, kyber_prekey_signature TEXT,
           updated_at INTEGER NOT NULL, PRIMARY KEY(user_id,device_id))"""
     )
+    columns = {row["name"] for row in con.execute("PRAGMA table_info(e2ee_devices)").fetchall()}
+    for name, sql_type in (("kyber_prekey_id", "INTEGER"), ("kyber_prekey", "TEXT"), ("kyber_prekey_signature", "TEXT")):
+        if name not in columns:
+            con.execute(f"ALTER TABLE e2ee_devices ADD COLUMN {name} {sql_type}")
     con.execute(
         """CREATE TABLE IF NOT EXISTS e2ee_one_time_prekeys(
           user_id TEXT NOT NULL, device_id TEXT NOT NULL, key_id INTEGER NOT NULL,
@@ -102,16 +110,21 @@ def publish_prekeys(data: PublishPreKeys, user=Depends(current_user)):
         con.execute(
             """INSERT INTO e2ee_devices(
               user_id,device_id,registration_id,identity_key,signed_prekey_id,
-              signed_prekey,signed_prekey_signature,updated_at)
-              VALUES(?,?,?,?,?,?,?,?)
+              signed_prekey,signed_prekey_signature,kyber_prekey_id,kyber_prekey,
+              kyber_prekey_signature,updated_at)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?)
               ON CONFLICT(user_id,device_id) DO UPDATE SET
                 registration_id=excluded.registration_id,
                 signed_prekey_id=excluded.signed_prekey_id,
                 signed_prekey=excluded.signed_prekey,
                 signed_prekey_signature=excluded.signed_prekey_signature,
+                kyber_prekey_id=excluded.kyber_prekey_id,
+                kyber_prekey=excluded.kyber_prekey,
+                kyber_prekey_signature=excluded.kyber_prekey_signature,
                 updated_at=excluded.updated_at""",
             (user["id"], data.device_id, data.registration_id, data.identity_key,
-             data.signed_prekey_id, data.signed_prekey, data.signed_prekey_signature, now),
+             data.signed_prekey_id, data.signed_prekey, data.signed_prekey_signature,
+             data.kyber_prekey_id, data.kyber_prekey, data.kyber_prekey_signature, now),
         )
         for item in data.one_time_prekeys:
             con.execute(
@@ -166,7 +179,8 @@ def claim_prekey_bundle(uid: str, user=Depends(current_user)):
         con.execute("BEGIN IMMEDIATE")
         devices = con.execute(
             """SELECT device_id,registration_id,identity_key,signed_prekey_id,
-                      signed_prekey,signed_prekey_signature
+                      signed_prekey,signed_prekey_signature,kyber_prekey_id,
+                      kyber_prekey,kyber_prekey_signature
                FROM e2ee_devices WHERE user_id=? ORDER BY updated_at DESC""",
             (peer["id"],),
         ).fetchall()
