@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-private data class ContactEntry(val requestId:String,val uid:String,val name:String)
+private data class ContactEntry(val requestId:String,val uid:String,val name:String,val online:Boolean=false,val lastSeen:Long=0L)
 
 @Composable
 internal fun ContactsScreen(modifier:Modifier=Modifier) {
@@ -41,19 +41,30 @@ internal fun ContactsScreen(modifier:Modifier=Modifier) {
     fun refresh() {
         if(token.isBlank() || !api.startsWith("https://")) return
         scope.launch {
-            val result=withContext(Dispatchers.IO) { runCatching { ArixApi.request(api,"/contacts","GET",token=token) } }
+            val result=withContext(Dispatchers.IO) {
+                runCatching {
+                    ArixApi.request(api,"/presence/heartbeat","POST",JSONObject(),token)
+                    ArixApi.request(api,"/contacts","GET",token=token)
+                }
+            }
             result.onSuccess { payload ->
                 fun parse(key:String):List<ContactEntry> {
                     val array=payload.optJSONArray(key) ?: return emptyList()
                     return (0 until array.length()).mapNotNull { i ->
-                        array.optJSONObject(i)?.let { ContactEntry(it.optString("id"),it.optString("uid"),it.optString("display_name")) }
+                        array.optJSONObject(i)?.let { ContactEntry(it.optString("id"),it.optString("uid"),it.optString("display_name"),it.optBoolean("online",false),it.optLong("last_seen",0L)) }
                     }
                 }
                 accepted=parse("accepted"); incoming=parse("incoming"); outgoing=parse("outgoing")
             }.onFailure { status="Could not load contacts: ${it.message}" }
         }
     }
-    LaunchedEffect(token,api) { refresh() }
+    LaunchedEffect(token,api) {
+        refresh()
+        while(token.isNotBlank() && api.startsWith("https://")) {
+            kotlinx.coroutines.delay(30_000)
+            refresh()
+        }
+    }
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         if(token.isBlank()) {
@@ -155,7 +166,23 @@ internal fun ContactsScreen(modifier:Modifier=Modifier) {
             Text("MY CONTACTS (${accepted.size})",color=Color(0xFFD8AE55),fontWeight=FontWeight.Bold,fontSize=12.sp)
             if(accepted.isEmpty()) Text("Accepted contacts will appear here.",color=Color(0xFF999999),fontSize=12.sp)
             accepted.forEach { person ->
-                Text("${person.name} • UID: ${person.uid}",color=Color.White,fontSize=13.sp)
+                Surface(color=Color(0xFF171717),shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(12.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(person.name,color=Color.White,fontWeight=FontWeight.SemiBold,fontSize=13.sp)
+                            Text("UID: ${person.uid}",color=Color(0xFF999999),fontSize=10.sp)
+                        }
+                        Column(horizontalAlignment=androidx.compose.ui.Alignment.End) {
+                            Text(if(person.online) "● Online" else "○ Offline",
+                                color=if(person.online) Color(0xFF55C98A) else Color(0xFF999999),
+                                fontSize=11.sp,fontWeight=FontWeight.SemiBold)
+                            if(!person.online && person.lastSeen>0L) {
+                                Text("Last seen ${java.text.SimpleDateFormat("dd MMM, HH:mm",java.util.Locale.getDefault()).format(java.util.Date(person.lastSeen*1000))}",
+                                    color=Color(0xFF999999),fontSize=9.sp)
+                            }
+                        }
+                    }
+                }
             }
             Text("OUTGOING REQUESTS (${outgoing.size})",color=Color(0xFFD8AE55),fontWeight=FontWeight.Bold,fontSize=12.sp)
             outgoing.forEach { person ->

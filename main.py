@@ -71,6 +71,8 @@ def init_db():
           message_id TEXT PRIMARY KEY, room TEXT NOT NULL, sender_id TEXT NOT NULL,
           recipient_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'sent',
           delivered_at INTEGER, read_at INTEGER)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS user_presence(
+          user_id TEXT PRIMARY KEY, last_seen INTEGER NOT NULL)""")
 
 def b64e(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
@@ -230,6 +232,14 @@ def search_user(uid: str, user=Depends(current_user)):
         raise HTTPException(400, "This is your own UID")
     return {"user": dict(peer)}
 
+@app.post("/presence/heartbeat")
+def presence_heartbeat(user=Depends(current_user)):
+    now = int(time.time())
+    with db() as con:
+        con.execute("INSERT INTO user_presence(user_id,last_seen) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET last_seen=excluded.last_seen",
+                    (user["id"], now))
+    return {"status":"ok","last_seen":now}
+
 @app.post("/contacts/request")
 def send_contact_request(data: ContactRequestBody, user=Depends(current_user)):
     with db() as con:
@@ -255,7 +265,14 @@ def get_contacts(user=Depends(current_user)):
           WHERE r.recipient_id=? AND r.status='pending' ORDER BY r.created_at DESC""", (user["id"],)).fetchall()
         outgoing = con.execute("""SELECT r.id,u.uid,u.display_name FROM contact_requests r JOIN users u ON u.id=r.recipient_id
           WHERE r.requester_id=? AND r.status='pending' ORDER BY r.created_at DESC""", (user["id"],)).fetchall()
-    return {"accepted":[dict(x) for x in accepted],"incoming":[dict(x) for x in incoming],"outgoing":[dict(x) for x in outgoing]}
+    now = int(time.time())
+    accepted_with_presence = []
+    with db() as con:
+        for item in accepted:
+            presence = con.execute("SELECT last_seen FROM user_presence WHERE user_id=(SELECT id FROM users WHERE uid=?)", (item["uid"],)).fetchone()
+            last_seen = int(presence["last_seen"]) if presence else 0
+            accepted_with_presence.append({**dict(item), "online": bool(last_seen and now-last_seen <= 90), "last_seen": last_seen or None})
+    return {"accepted":accepted_with_presence,"incoming":[dict(x) for x in incoming],"outgoing":[dict(x) for x in outgoing]}
 
 @app.post("/contacts/accept")
 def accept_contact(data: ContactDecision, user=Depends(current_user)):
