@@ -1,9 +1,9 @@
 name: ARIX CALL Android Build
 
 on:
+  # APKs are built only when a combined release is ready.
+  # Normal source fixes must not create a new downloadable APK.
   workflow_dispatch:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
