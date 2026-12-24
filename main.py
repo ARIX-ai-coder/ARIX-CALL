@@ -764,3 +764,7 @@ from e2ee_routes import router as e2ee_router
 from e2ee_message_routes import router as e2ee_message_router
 app.include_router(e2ee_router)
 app.include_router(e2ee_message_router)
+
+
+from e2ee_group_routes import router as e2ee_group_router
+app.include_router(e2ee_group_router)
