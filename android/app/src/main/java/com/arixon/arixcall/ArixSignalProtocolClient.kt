@@ -115,7 +115,7 @@ internal object ArixSignalProtocolClient {
         val serialized = bytes.copyOfRange(1, bytes.size)
         val store = ArixSignalProtocolStore.open(context)
         val (local, remote) = addresses(localUid, peerUid)
-        val cipher = SessionCipher(store, local, remote)
+        val cipher = SessionCipher(store, remote)
         val plaintext = when (type) {
             CiphertextMessage.PREKEY_TYPE -> cipher.decrypt(PreKeySignalMessage(serialized))
             CiphertextMessage.WHISPER_TYPE -> cipher.decrypt(SignalMessage(serialized))
