@@ -52,10 +52,12 @@ internal object ArixE2eeKeyManager {
             .put("signed_prekey_record", b64(signedRecord.serialize()))
             .put("next_prekey_id", 1)
             .put("pending_prekeys", JSONArray())
+            .put("private_prekeys", JSONArray())
     }
 
     private fun makeOneTimePrekeys(state: JSONObject) {
         val pending = state.optJSONArray("pending_prekeys") ?: JSONArray()
+        val privateRecords = state.optJSONArray("private_prekeys") ?: JSONArray()
         var nextId = state.optInt("next_prekey_id", 1)
         repeat(BATCH_SIZE) {
             val pair = ECKeyPair.generate()
@@ -64,12 +66,16 @@ internal object ArixE2eeKeyManager {
                 JSONObject()
                     .put("key_id", nextId)
                     .put("public_key", b64(pair.publicKey.serialize()))
-                    .put("private_record", b64(record.serialize()))
+            )
+            // Retain private one-time records locally; the server receives only public keys.
+            privateRecords.put(
+                JSONObject().put("key_id", nextId).put("record", b64(record.serialize()))
             )
             nextId += 1
         }
         state.put("next_prekey_id", nextId)
         state.put("pending_prekeys", pending)
+        state.put("private_prekeys", privateRecords)
     }
 
     private fun publish(context: Context, api: String, token: String, state: JSONObject): JSONObject {
