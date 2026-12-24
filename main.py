@@ -398,7 +398,7 @@ def add_group_member(group_id: str, data: GroupMemberAdd, user=Depends(current_u
     return {"status": "added", "uid": peer["uid"], "display_name": peer["display_name"]}
 
 @app.delete("/groups/{group_id}/members/{uid}")
-def remove_group_member(group_id: str, uid: str, user=Depends(current_user)):
+async def remove_group_member(group_id: str, uid: str, user=Depends(current_user)):
     role = require_group_member(group_id, user["id"])
     with db() as con:
         target = con.execute("SELECT id FROM users WHERE uid=?", (uid,)).fetchone()
@@ -416,6 +416,18 @@ def remove_group_member(group_id: str, uid: str, user=Depends(current_user)):
         cur = con.execute("DELETE FROM group_members WHERE group_id=? AND user_id=?", (group_id, target["id"]))
         if cur.rowcount != 1:
             raise HTTPException(404, "Group member not found")
+    # Immediately disconnect a removed member's live group socket.
+    async with group_locks[group_id]:
+        active = list(group_rooms.get(group_id, set()))
+        for peer in active:
+            try:
+                auth = peer.headers.get("authorization", "")
+                peer_user = verify_token(auth[7:]) if auth.startswith("Bearer ") else ""
+                if peer_user == target["id"]:
+                    await peer.close(code=1008, reason="Removed from group")
+                    group_rooms[group_id].discard(peer)
+            except Exception:
+                group_rooms[group_id].discard(peer)
     return {"status": "removed"}
 
 @app.patch("/groups/{group_id}")
@@ -465,7 +477,14 @@ def require_chat_member(room: str, user_id: str):
 @app.get("/chats/{room}/messages")
 def chat_history(room: str, user=Depends(current_user), limit: int = 100):
     require_chat_member(room, user["id"])
+    now = int(time.time())
     with db() as con:
+        # Opening/re-syncing a conversation acknowledges all incoming messages,
+        # including messages that arrived while this device was offline.
+        con.execute("""UPDATE chat_message_receipts
+                       SET status='read', delivered_at=COALESCE(delivered_at,?), read_at=?
+                       WHERE room=? AND recipient_id=? AND status!='read'""",
+                    (now, now, room, user["id"]))
         rows = con.execute("""SELECT m.id,u.arix_id AS sender,m.body AS text,m.created_at,
                               CASE WHEN m.sender=? THEN COALESCE(r.status,'sent') ELSE 'read' END AS status
                               FROM chat_messages m JOIN users u ON u.id=m.sender
