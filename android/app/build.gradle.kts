@@ -38,6 +38,8 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("com.google.zxing:core:3.5.3")
     // Signal-maintained protocol implementation; integration is staged before enabling E2EE.
     implementation("org.signal:libsignal-android:0.86.5")
     implementation("org.signal:libsignal-client:0.86.5")
