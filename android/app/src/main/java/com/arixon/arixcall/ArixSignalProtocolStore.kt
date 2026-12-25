@@ -267,7 +267,29 @@ internal class ArixSignalProtocolStore private constructor(
     fun pinPeer(uid: String, identityKeyBase64: String) {
         require(uid.matches(Regex("^[0-9]{10}$")))
         val raw = Base64.decode(identityKeyBase64, Base64.DEFAULT)
-        objectAt("signal_trusted_identities").put(uid, enc(raw))
+        require(raw.isNotEmpty()) { "Peer identity key is empty." }
+
+        val trusted = objectAt("signal_trusted_identities")
+        val encodedIdentity = enc(raw)
+        val previousIdentity = trusted.optString(uid, "")
+
+        // A changed identity must not inherit an existing Signal session.
+        if (previousIdentity.isNotBlank() && previousIdentity != encodedIdentity) {
+            deleteAllSessions(uid)
+            objectAt("signal_remote_identities").remove("$uid:1")
+
+            val senderKeys = objectAt("signal_sender_keys")
+            val prefix = "$uid:1:"
+            val keysToRemove = mutableListOf<String>()
+            val iterator = senderKeys.keys()
+            while (iterator.hasNext()) {
+                val key = iterator.next()
+                if (key.startsWith(prefix)) keysToRemove.add(key)
+            }
+            keysToRemove.forEach { senderKeys.remove(it) }
+        }
+
+        trusted.put(uid, encodedIdentity)
         persist()
     }
 }
