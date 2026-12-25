@@ -58,6 +58,27 @@ internal fun ContactsScreen(modifier:Modifier=Modifier) {
             }.onFailure { status="Could not load contacts: ${it.message}" }
         }
     }
+    fun searchUser(uid: String) {
+        if (!uid.matches(Regex("\\d{10}"))) {
+            status = "Invalid ARIX QR code or UID."
+            return
+        }
+        busy = true
+        status = "Searching..."
+        found = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ArixApi.request(api, "/users/search/$uid", "GET", token = token) }
+            }
+            busy = false
+            result.fold({ payload ->
+                val u = payload.optJSONObject("user") ?: JSONObject()
+                found = ContactEntry("", u.optString("uid"), u.optString("display_name"))
+                status = "User found. Send a request to connect."
+            }, { status = it.message ?: "User not found." })
+        }
+    }
+
     LaunchedEffect(token,api) {
         refresh()
         while(token.isNotBlank() && api.startsWith("https://")) {
@@ -73,19 +94,20 @@ internal fun ContactsScreen(modifier:Modifier=Modifier) {
             Text("ADD CONTACT BY UID",color=Color(0xFFD8AE55),fontWeight=FontWeight.Bold,fontSize=12.sp,letterSpacing=1.4.sp)
             OutlinedTextField(value=query,onValueChange={query=it.filter(Char::isDigit).take(10);found=null},
                 modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("10-digit ARIX UID")},placeholder={Text("e.g. 0123456789")})
-            Button(onClick={
-                busy=true; status="Searching..."; found=null
-                scope.launch {
-                    val result=withContext(Dispatchers.IO) { runCatching { ArixApi.request(api,"/users/search/$query","GET",token=token) } }
-                    busy=false
-                    result.fold({ payload ->
-                        val u=payload.optJSONObject("user") ?: JSONObject()
-                        found=ContactEntry("",u.optString("uid"),u.optString("display_name"))
-                        status="User found."
-                    },{ status=it.message ?: "User not found." })
+            Row(Modifier.fillMaxWidth(), verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { searchUser(query) }, enabled = !busy && query.length == 10,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor=Color(0xFFD8AE55),contentColor=Color(0xFF090909))) {
+                    Text("Find ARIX User")
                 }
-            },enabled=!busy && query.length==10,modifier=Modifier.fillMaxWidth(),
-                colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFD8AE55),contentColor=Color(0xFF090909))) { Text("Find ARIX User") }
+                Surface(color = Color(0xFF171717), shape = RoundedCornerShape(12.dp)) {
+                    ArixQrScannerButton(onScanned = { scannedUid ->
+                        query = scannedUid
+                        searchUser(scannedUid)
+                    })
+                }
+            }
             found?.let { person ->
                 Surface(color=Color(0xFF171717),shape=RoundedCornerShape(18.dp),
                     modifier=Modifier.fillMaxWidth()) {
