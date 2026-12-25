@@ -88,6 +88,8 @@ internal fun ChatScreen(modifier: Modifier = Modifier) {
     val messages = remember { mutableStateListOf<ArixChatMessage>() }
 
     var e2eeKeyStatus by remember { mutableStateOf("Device encryption keys not registered yet.") }
+    var ownE2eeKeysReady by remember { mutableStateOf(false) }
+    var keyRegistrationRetry by remember { mutableStateOf(0) }
     var identityFingerprint by remember { mutableStateOf("") }
     var identityDeviceId by remember { mutableStateOf("") }
     var identityKeyBase64 by remember { mutableStateOf("") }
@@ -118,15 +120,16 @@ internal fun ChatScreen(modifier: Modifier = Modifier) {
         )
     }
 
-    LaunchedEffect(token, apiUrl) {
+    LaunchedEffect(token, apiUrl, keyRegistrationRetry) {
+        ownE2eeKeysReady = false
         if (token.isNotBlank() && apiUrl.startsWith("https://")) {
             e2eeKeyStatus = "Registering device identity and public prekeys..."
             val result = withContext(Dispatchers.IO) {
                 runCatching { ArixE2eeKeyManager.ensurePublished(context, apiUrl, token) }
             }
             e2eeKeyStatus = result.fold(
-                { "Signal device keys registered and stored locally." },
-                { "E2EE key registration failed: " + (it.message ?: "unknown error") }
+                { ownE2eeKeysReady = true; "Signal device keys registered and stored locally." },
+                { ownE2eeKeysReady = false; "E2EE key registration failed: " + (it.message ?: "unknown error") }
             )
         }
     }
@@ -234,6 +237,11 @@ internal fun ChatScreen(modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("ARIX • PRIVATE CHAT", color = ChatGold, fontSize = 11.sp, letterSpacing = 1.8.sp, fontWeight = FontWeight.Bold)
         Text(e2eeKeyStatus, color = ChatMuted, fontSize = 10.sp)
+        if (token.isNotBlank() && !ownE2eeKeysReady) {
+            TextButton(onClick = { keyRegistrationRetry++ }) {
+                Text("Retry secure device setup", color = ChatGold)
+            }
+        }
 
         if (token.isBlank()) {
             Surface(color = ChatPanel, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
@@ -275,7 +283,7 @@ internal fun ChatScreen(modifier: Modifier = Modifier) {
                         )
                     }
                 },
-                enabled = !busy && peerInput.trim().length == 10 && apiUrl.startsWith("https://"),
+                enabled = !busy && ownE2eeKeysReady && peerInput.trim().length == 10 && apiUrl.startsWith("https://"),
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = ChatGold, contentColor = Color(0xFF090909))
             ) {
