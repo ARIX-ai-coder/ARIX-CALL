@@ -11,6 +11,7 @@ import org.signal.libsignal.protocol.NoSessionException
 import org.signal.libsignal.protocol.ReusedBaseKeyException
 import org.signal.libsignal.protocol.SignalProtocolAddress
 import org.signal.libsignal.protocol.ecc.ECPublicKey
+import org.signal.libsignal.protocol.groups.state.SenderKeyRecord
 import org.signal.libsignal.protocol.state.IdentityKeyStore
 import org.signal.libsignal.protocol.state.KyberPreKeyRecord
 import org.signal.libsignal.protocol.state.KyberPreKeyStore
@@ -247,6 +248,18 @@ internal class ArixSignalProtocolStore private constructor(
             throw ReusedBaseKeyException()
         }
         used.put(tuple)
+        persist()
+    }
+
+    override fun loadSenderKey(sender: SignalProtocolAddress, distributionId: UUID): SenderKeyRecord? {
+        val key = "${addressKey(sender)}:${distributionId}"
+        val encoded = objectAt("signal_sender_keys").optString(key, "")
+        return if (encoded.isBlank()) null else SenderKeyRecord(dec(encoded))
+    }
+
+    override fun storeSenderKey(sender: SignalProtocolAddress, distributionId: UUID, record: SenderKeyRecord) {
+        val key = "${addressKey(sender)}:${distributionId}"
+        objectAt("signal_sender_keys").put(key, enc(record.serialize()))
         persist()
     }
 
