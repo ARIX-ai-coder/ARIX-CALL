@@ -47,6 +47,7 @@ internal fun YourProfileScreen(modifier: Modifier = Modifier) {
     var signedInGender by remember { mutableStateOf(account?.optString("gender", "") ?: "") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Create your ARIX CALL account.") }
+    var showYourQr by remember { mutableStateOf(false) }
 
     fun saveAccount(accessToken: String, uid: String, name: String, birthDate: String, sex: String): Boolean {
         val encrypted = LocalVault.encrypt(context, JSONObject()
@@ -88,6 +89,20 @@ internal fun YourProfileScreen(modifier: Modifier = Modifier) {
                     Text("ACCOUNT CONNECTED", color = ProfileGold, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 1.5.sp)
                     Text(signedInName, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Text("ARIX UID: $signedInUid", color = ProfileGold, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    OutlinedButton(onClick = { showYourQr = !showYourQr }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (showYourQr) "Hide Your QR" else "Your QR")
+                    }
+                    if (showYourQr) {
+                        Surface(color = Color.White, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("SCAN TO CONNECT", color = Color(0xFF090909), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                ArixQrCode(uid = signedInUid, modifier = Modifier.fillMaxWidth())
+                                Text("ARIX UID: $signedInUid", color = Color(0xFF090909), fontWeight = FontWeight.Bold)
+                                Text("The other user can scan this code to send you a contact request.", color = Color(0xFF333333), fontSize = 11.sp)
+                            }
+                        }
+                    }
                     if (signedInDob.isNotBlank()) Text("Date of birth: $signedInDob", color = ProfileMuted, fontSize = 12.sp)
                     if (signedInGender.isNotBlank()) Text("Gender: $signedInGender", color = ProfileMuted, fontSize = 12.sp)
                     Text("Your UID is your unique account identity. Keep it private and share it only with people you want to connect with.", color = ProfileMuted, fontSize = 12.sp)
