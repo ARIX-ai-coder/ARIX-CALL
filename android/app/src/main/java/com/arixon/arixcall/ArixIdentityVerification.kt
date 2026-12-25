@@ -26,11 +26,20 @@ internal object ArixIdentityVerification {
         load(context).optString("$uid:$deviceId", "").ifBlank { null }
 
     fun pin(context: Context, uid: String, deviceId: String, fingerprint: String, identityKeyBase64: String) {
-        require(uid.matches(Regex("[0-9]{10}"))) { "Invalid contact UID" }
-        require(deviceId.isNotBlank() && fingerprint.isNotBlank()) { "Missing identity information" }
-        val pins = load(context).put("$uid:$deviceId", fingerprint)
-        val encrypted = LocalVault.encrypt(context, pins.toString()) ?: error("Could not protect the verified identity record")
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(PIN_KEY, encrypted).apply()
-        ArixSignalProtocolStore.open(context).pinPeer(uid, identityKeyBase64)
+        // Serialize identity changes with encrypt/decrypt/session operations.
+        synchronized(ArixSignalProtocolClient) {
+            require(uid.matches(Regex("[0-9]{10}"))) { "Invalid contact UID" }
+            require(deviceId.isNotBlank() && fingerprint.isNotBlank()) { "Missing identity information" }
+
+            // Update the Signal trust store first. Never save a matching fingerprint
+            // if the underlying protocol identity could not be pinned successfully.
+            ArixSignalProtocolStore.open(context).pinPeer(uid, identityKeyBase64)
+
+            val pins = load(context).put("$uid:$deviceId", fingerprint)
+            val encrypted = LocalVault.encrypt(context, pins.toString())
+                ?: error("Could not protect the verified identity record")
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(PIN_KEY, encrypted).apply()
+        }
     }
 }
