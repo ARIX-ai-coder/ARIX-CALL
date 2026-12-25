@@ -30,6 +30,7 @@ internal object ArixSignalProtocolClient {
         return SignalProtocolAddress(localUid, 1) to SignalProtocolAddress(peerUid, 1)
     }
 
+    @Synchronized
     fun establishSession(context: Context, api: String, token: String, localUid: String, peerUid: String) {
         require(api.startsWith("https://") && token.isNotBlank()) { "Secure sign-in is required." }
         val store = ArixSignalProtocolStore.open(context)
@@ -88,6 +89,7 @@ internal object ArixSignalProtocolClient {
         SessionBuilder(store, store, store, store, remote).process(bundle)
     }
 
+    @Synchronized
     fun encrypt(
         context: Context,
         localUid: String,
@@ -103,6 +105,7 @@ internal object ArixSignalProtocolClient {
         return encode(byteArrayOf(encrypted.type.toByte()) + serialized)
     }
 
+    @Synchronized
     fun decrypt(
         context: Context,
         localUid: String,
