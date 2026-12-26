@@ -1,0 +1,161 @@
+package com.arixon.arixcall
+
+import android.content.Context
+import com.google.android.gms.nearby.Nearby
+import com.google.android.gms.nearby.connection.ConnectionInfo
+import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
+import com.google.android.gms.nearby.connection.ConnectionResolution
+import com.google.android.gms.nearby.connection.ConnectionOptions
+import com.google.android.gms.nearby.connection.ConnectionsClient
+import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo
+import com.google.android.gms.nearby.connection.EndpointDiscoveryCallback
+import com.google.android.gms.nearby.connection.Payload
+import com.google.android.gms.nearby.connection.PayloadCallback
+import com.google.android.gms.nearby.connection.PayloadTransferUpdate
+import com.google.android.gms.nearby.connection.Strategy
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Local peer transport foundation for Sector 2.
+ *
+ * Nearby Connections establishes an encrypted device-to-device channel and
+ * supplies a short authentication code that both users must compare before
+ * accepting. No Render/backend signaling is used by this transport.
+ *
+ * UI must explicitly call acceptConnection/rejectConnection after the users
+ * compare the authentication code. Never auto-accept an incoming request.
+ */
+internal class OfflineNearbyManager(
+    context: Context,
+    private val onStatus: (String) -> Unit,
+    private val onPeerFound: (endpointId: String, endpointName: String) -> Unit,
+    private val onPeerLost: (endpointId: String) -> Unit,
+    private val onIncomingRequest: (endpointId: String, endpointName: String, authenticationCode: String) -> Unit,
+    private val onConnected: (endpointId: String) -> Unit,
+    private val onDisconnected: (endpointId: String) -> Unit,
+    private val onTextReceived: (endpointId: String, text: String) -> Unit
+) {
+    companion object {
+        // Stable app-specific service ID; not an account identifier or secret.
+        const val SERVICE_ID = "com.arixon.arixcall.offline"
+    }
+
+    private val client: ConnectionsClient = Nearby.getConnectionsClient(context.applicationContext)
+    private val peers = ConcurrentHashMap<String, String>()
+    private val payloadCallback = object : PayloadCallback() {
+        override fun onPayloadReceived(endpointId: String, payload: Payload) {
+            if (payload.type != Payload.Type.BYTES) return
+            val bytes = payload.asBytes() ?: return
+            val text = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull() ?: return
+            onTextReceived(endpointId, text)
+        }
+
+        override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) {
+            if (update.status == PayloadTransferUpdate.Status.FAILURE) {
+                onStatus("Local message transfer failed. Please retry.")
+            }
+        }
+    }
+
+    private val lifecycleCallback = object : ConnectionLifecycleCallback() {
+        override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
+            // Authentication code is shown to both devices. UI must ask for explicit
+            // user confirmation before calling acceptConnection.
+            onIncomingRequest(endpointId, info.endpointName, info.authenticationDigits)
+        }
+
+        override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {
+            if (result.status.isSuccess) {
+                onStatus("Encrypted local connection established.")
+                onConnected(endpointId)
+            } else {
+                onStatus("Local connection was not accepted or could not be established.")
+                peers.remove(endpointId)
+            }
+        }
+
+        override fun onDisconnected(endpointId: String) {
+            peers.remove(endpointId)
+            onDisconnected.invoke(endpointId)
+            onStatus("Peer disconnected.")
+        }
+    }
+
+    private val discoveryCallback = object : EndpointDiscoveryCallback() {
+        override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
+            peers[endpointId] = info.endpointName
+            onPeerFound(endpointId, info.endpointName)
+        }
+
+        override fun onEndpointLost(endpointId: String) {
+            peers.remove(endpointId)
+            onPeerLost(endpointId)
+        }
+    }
+
+    fun startAdvertising(displayName: String) {
+        val name = displayName.trim().take(24).ifBlank { "ARIX CALL user" }
+        client.startAdvertising(
+            name,
+            SERVICE_ID,
+            lifecycleCallback,
+            com.google.android.gms.nearby.connection.AdvertisingOptions.Builder()
+                .setStrategy(Strategy.P2P_CLUSTER)
+                .build()
+        ).addOnSuccessListener { onStatus("Visible to nearby ARIX CALL devices.") }
+            .addOnFailureListener { error -> onStatus("Could not start nearby visibility: ${error.localizedMessage ?: "unknown error"}") }
+    }
+
+    fun stopAdvertising() {
+        client.stopAdvertising()
+        onStatus("Nearby visibility stopped.")
+    }
+
+    fun startDiscovery() {
+        client.startDiscovery(
+            SERVICE_ID,
+            discoveryCallback,
+            com.google.android.gms.nearby.connection.DiscoveryOptions.Builder()
+                .setStrategy(Strategy.P2P_CLUSTER)
+                .build()
+        ).addOnSuccessListener { onStatus("Searching for nearby ARIX CALL users…") }
+            .addOnFailureListener { error -> onStatus("Nearby search failed: ${error.localizedMessage ?: "unknown error"}") }
+    }
+
+    fun stopDiscovery() {
+        client.stopDiscovery()
+        onStatus("Nearby search stopped.")
+    }
+
+    fun requestConnection(endpointId: String, displayName: String) {
+        client.requestConnection(displayName.take(24), endpointId, lifecycleCallback)
+            .addOnFailureListener { error -> onStatus("Connection request failed: ${error.localizedMessage ?: "unknown error"}") }
+    }
+
+    fun acceptConnection(endpointId: String) {
+        client.acceptConnection(endpointId, payloadCallback)
+            .addOnFailureListener { error -> onStatus("Could not accept request: ${error.localizedMessage ?: "unknown error"}") }
+    }
+
+    fun rejectConnection(endpointId: String) {
+        client.rejectConnection(endpointId)
+            .addOnFailureListener { error -> onStatus("Could not reject request: ${error.localizedMessage ?: "unknown error"}") }
+    }
+
+    fun sendText(endpointId: String, text: String) {
+        require(text.isNotBlank()) { "Message cannot be empty." }
+        client.sendPayload(endpointId, Payload.fromBytes(text.toByteArray(Charsets.UTF_8)))
+            .addOnFailureListener { error -> onStatus("Message send failed: ${error.localizedMessage ?: "unknown error"}") }
+    }
+
+    fun disconnect(endpointId: String) {
+        client.disconnectFromEndpoint(endpointId)
+    }
+
+    fun stopAll() {
+        client.stopAdvertising()
+        client.stopDiscovery()
+        client.stopAllEndpoints()
+        peers.clear()
+    }
+}
