@@ -44,5 +44,7 @@ dependencies {
     implementation("org.signal:libsignal-android:0.86.5")
     implementation("org.signal:libsignal-client:0.86.5")
     implementation("io.github.webrtc-sdk:android:150.7871.10")
+    // Offline peer-to-peer transport over nearby radios with authenticated encrypted connections.
+    implementation("com.google.android.gms:play-services-nearby:19.3.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
