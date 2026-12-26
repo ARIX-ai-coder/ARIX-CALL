@@ -33,7 +33,8 @@ internal class OfflineNearbyManager(
     private val onIncomingRequest: (endpointId: String, endpointName: String, authenticationCode: String) -> Unit,
     private val onConnected: (endpointId: String) -> Unit,
     private val onPeerDisconnected: (endpointId: String) -> Unit,
-    private val onTextReceived: (endpointId: String, text: String) -> Unit
+    private val onTextReceived: (endpointId: String, text: String) -> Unit,
+    private val onRoomMessage: (endpointId: String, senderName: String, text: String) -> Unit
 ) {
     companion object {
         // Stable app-specific service ID; not an account identifier or secret.
@@ -42,11 +43,30 @@ internal class OfflineNearbyManager(
 
     private val client: ConnectionsClient = Nearby.getConnectionsClient(context.applicationContext)
     private val peers = ConcurrentHashMap<String, String>()
+    private val connectedPeers = ConcurrentHashMap.newKeySet<String>()
+    private val seenRoomMessageIds = ConcurrentHashMap.newKeySet<String>()
     private val payloadCallback = object : PayloadCallback() {
         override fun onPayloadReceived(endpointId: String, payload: Payload) {
             if (payload.type != Payload.Type.BYTES) return
             val bytes = payload.asBytes() ?: return
             val text = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull() ?: return
+            if (text.startsWith("ARIXROOM|")) {
+                val parts = text.split('|', limit = 5)
+                if (parts.size != 5) return
+                val messageId = parts[1]
+                val ttl = parts[2].toIntOrNull() ?: return
+                val senderName = parts[3].take(24).ifBlank { "Nearby user" }
+                val body = parts[4]
+                if (messageId.isBlank() || body.isBlank() || !seenRoomMessageIds.add(messageId)) return
+                onRoomMessage(endpointId, senderName, body)
+                if (ttl > 0) {
+                    val forwarded = "ARIXROOM|$messageId|${ttl - 1}|$senderName|$body"
+                    connectedPeers.filter { it != endpointId }.forEach { peerId ->
+                        client.sendPayload(peerId, Payload.fromBytes(forwarded.toByteArray(Charsets.UTF_8)))
+                    }
+                }
+                return
+            }
             onTextReceived(endpointId, text)
         }
 
@@ -67,6 +87,7 @@ internal class OfflineNearbyManager(
         override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {
             if (result.status.isSuccess) {
                 onStatus("Encrypted local connection established.")
+                connectedPeers.add(endpointId)
                 onConnected(endpointId)
             } else {
                 onStatus("Local connection was not accepted or could not be established.")
@@ -76,6 +97,7 @@ internal class OfflineNearbyManager(
 
         override fun onDisconnected(endpointId: String) {
             peers.remove(endpointId)
+            connectedPeers.remove(endpointId)
             onPeerDisconnected(endpointId)
             onStatus("Peer disconnected.")
         }
@@ -148,7 +170,28 @@ internal class OfflineNearbyManager(
             .addOnFailureListener { error -> onStatus("Message send failed: ${error.localizedMessage ?: "unknown error"}") }
     }
 
+    fun sendPublicRoomMessage(senderName: String, text: String) {
+        require(text.isNotBlank()) { "Message cannot be empty." }
+        val targets = connectedPeers.toList()
+        if (targets.isEmpty()) {
+            onStatus("Connect to at least one nearby ARIX user before posting.")
+            return
+        }
+        val messageId = java.util.UUID.randomUUID().toString()
+        seenRoomMessageIds.add(messageId)
+        val safeSender = senderName.trim().take(24).ifBlank { "ARIX user" }.replace("|", " ")
+        val packet = "ARIXROOM|$messageId|4|$safeSender|$text"
+        val payload = Payload.fromBytes(packet.toByteArray(Charsets.UTF_8))
+        targets.forEach { peerId ->
+            client.sendPayload(peerId, payload)
+                .addOnFailureListener { error ->
+                    onStatus("Public room delivery to one nearby device failed: ${error.localizedMessage ?: "unknown error"}")
+                }
+        }
+    }
+
     fun disconnect(endpointId: String) {
+        connectedPeers.remove(endpointId)
         client.disconnectFromEndpoint(endpointId)
     }
 
@@ -157,5 +200,7 @@ internal class OfflineNearbyManager(
         client.stopDiscovery()
         client.stopAllEndpoints()
         peers.clear()
+        connectedPeers.clear()
+        seenRoomMessageIds.clear()
     }
 }
