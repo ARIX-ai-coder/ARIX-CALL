@@ -32,6 +32,7 @@ internal fun OfflineServerScreen() {
     val peers = remember { mutableStateMapOf<String, String>() }
     val connected = remember { mutableStateListOf<String>() }
     val messages = remember { mutableStateListOf<String>() }
+    val publicRoomMessages = remember { mutableStateListOf<String>() }
     val incoming = remember { mutableStateOf<OfflineIncomingRequest?>(null) }
     val displayName = remember { mutableStateOf("ARIX CALL user") }
     val draft = remember { mutableStateOf("") }
@@ -70,6 +71,9 @@ internal fun OfflineServerScreen() {
             onTextReceived = { id, text ->
                 val name = peers[id] ?: "Nearby user"
                 messages.add("$name: $text")
+            },
+            onRoomMessage = { _, sender, text ->
+                publicRoomMessages.add("$sender: $text")
             }
         )
     }
@@ -141,23 +145,28 @@ internal fun OfflineServerScreen() {
         }
 
         if (connected.isNotEmpty()) {
-            Text("OFFLINE CHAT", color = Color(0xFFD8AE55), fontWeight = FontWeight.Bold, fontSize = 11.sp)
-            LazyColumn(Modifier.heightIn(max = 120.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(messages) { message -> Text(message, color = Color.White, fontSize = 12.sp) }
+            Text("ARIX NEARBY PUBLIC ROOM", color = Color(0xFFD8AE55), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+            Text("Public messages are shared with connected nearby peers and relayed up to 4 hops.", color = Color(0xFF999999), fontSize = 11.sp)
+            LazyColumn(Modifier.heightIn(max = 180.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                items(publicRoomMessages) { message ->
+                    Surface(color = Color(0xFF171717), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(message, color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(10.dp))
+                    }
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = draft.value,
-                    onValueChange = { draft.value = it },
-                    label = { Text("Message") },
+                    onValueChange = { draft.value = it.take(1000) },
+                    label = { Text("Message to everyone nearby") },
                     modifier = Modifier.weight(1f),
                     singleLine = true
                 )
                 Button(onClick = {
                     val message = draft.value.trim()
                     if (message.isNotEmpty()) {
-                        connected.toList().forEach { manager.sendText(it, message) }
-                        messages.add("You: $message")
+                        manager.sendPublicRoomMessage(displayName.value, message)
+                        publicRoomMessages.add("You: $message")
                         draft.value = ""
                     }
                 }) { Text("Send") }
