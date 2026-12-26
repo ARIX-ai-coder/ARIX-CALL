@@ -32,7 +32,7 @@ internal class OfflineNearbyManager(
     private val onPeerLost: (endpointId: String) -> Unit,
     private val onIncomingRequest: (endpointId: String, endpointName: String, authenticationCode: String) -> Unit,
     private val onConnected: (endpointId: String) -> Unit,
-    private val onDisconnected: (endpointId: String) -> Unit,
+    private val onPeerDisconnected: (endpointId: String) -> Unit,
     private val onTextReceived: (endpointId: String, text: String) -> Unit
 ) {
     companion object {
@@ -76,7 +76,7 @@ internal class OfflineNearbyManager(
 
         override fun onDisconnected(endpointId: String) {
             peers.remove(endpointId)
-            onDisconnected.invoke(endpointId)
+            onPeerDisconnected(endpointId)
             onStatus("Peer disconnected.")
         }
     }
