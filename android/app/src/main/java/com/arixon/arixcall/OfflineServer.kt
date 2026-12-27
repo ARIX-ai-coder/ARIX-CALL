@@ -77,7 +77,12 @@ internal fun OfflineServerScreen() {
             hasSeenRoomMessage = { messageId -> roomStore.hasMessage(messageId) },
             onRoomMessage = { messageId, sender, text, isMine ->
                 val message = OfflineRoomMessage(messageId, sender, text, System.currentTimeMillis(), isMine)
-                if (roomStore.insert(message)) publicRoomMessages.add(message)
+                if (roomStore.insert(message)) {
+                    publicRoomMessages.add(message)
+                    true
+                } else {
+                    false
+                }
             }
         )
     }
