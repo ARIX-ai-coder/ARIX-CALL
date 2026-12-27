@@ -35,11 +35,13 @@ internal class OfflineNearbyManager(
     private val onPeerDisconnected: (endpointId: String) -> Unit,
     private val onTextReceived: (endpointId: String, text: String) -> Unit,
     private val hasSeenRoomMessage: (messageId: String) -> Boolean,
-    private val onRoomMessage: (messageId: String, senderName: String, text: String, isMine: Boolean) -> Unit
+    private val onRoomMessage: (messageId: String, senderName: String, text: String, isMine: Boolean) -> Boolean
 ) {
     companion object {
         // Stable app-specific service ID; not an account identifier or secret.
         const val SERVICE_ID = "com.arixon.arixcall.offline"
+        private const val MAX_ROOM_TTL = 4
+        private const val MAX_ROOM_BODY_BYTES = 4096
     }
 
     private val client: ConnectionsClient = Nearby.getConnectionsClient(context.applicationContext)
@@ -56,11 +58,16 @@ internal class OfflineNearbyManager(
                 if (parts.size != 5) return
                 val messageId = parts[1]
                 val ttl = parts[2].toIntOrNull() ?: return
-                val senderName = parts[3].take(24).ifBlank { "Nearby user" }
+                val senderName = parts[3].take(24).replace("|", " ").ifBlank { "Nearby user" }
                 val body = parts[4]
-                if (messageId.isBlank() || body.isBlank() || !seenRoomMessageIds.add(messageId)) return
+                if (!messageId.matches(Regex("[0-9a-fA-F-]{36}"))) return
+                if (ttl !in 0..MAX_ROOM_TTL || body.isBlank()) return
+                if (body.toByteArray(Charsets.UTF_8).size > MAX_ROOM_BODY_BYTES) return
+                if (!seenRoomMessageIds.add(messageId)) return
                 if (hasSeenRoomMessage(messageId)) return
-                onRoomMessage(messageId, senderName, body, false)
+                // Persist before relaying: a relay must never forward a message it cannot
+                // deduplicate after restart.
+                if (!onRoomMessage(messageId, senderName, body, false)) return
                 if (ttl > 0) {
                     val forwarded = "ARIXROOM|$messageId|${ttl - 1}|$senderName|$body"
                     connectedPeers.filter { it != endpointId }.forEach { peerId ->
@@ -174,6 +181,7 @@ internal class OfflineNearbyManager(
 
     fun sendPublicRoomMessage(senderName: String, text: String): String? {
         require(text.isNotBlank()) { "Message cannot be empty." }
+        require(text.toByteArray(Charsets.UTF_8).size <= MAX_ROOM_BODY_BYTES) { "Public room message is too large." }
         val targets = connectedPeers.toList()
         if (targets.isEmpty()) {
             onStatus("Connect to at least one nearby ARIX user before posting.")
