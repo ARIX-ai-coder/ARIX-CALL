@@ -33,6 +33,8 @@ internal fun OfflineServerScreen() {
     val blePeers = remember { mutableStateMapOf<String, String>() }
     val gattPeers = remember { mutableStateMapOf<String, Pair<android.bluetooth.BluetoothDevice, Int>>() }
     val gattConnected = remember { mutableStateOf(false) }
+    val gattClientReassembler = remember { ArixGattPacketReassembler() }
+    val gattServerReassemblers = remember { java.util.concurrent.ConcurrentHashMap<String, ArixGattPacketReassembler>() }
     val gattStatus = remember { mutableStateOf("GATT transport is idle. It is not yet enabled for chat messages.") }
     val connected = remember { mutableStateListOf<String>() }
     val messages = remember { mutableStateListOf<String>() }
@@ -70,8 +72,14 @@ internal fun OfflineServerScreen() {
             onPeerState = { _, isConnected ->
                 if (isConnected) gattStatus.value = "A GATT peer connected. Identity verification is still required."
             },
-            onBytesReceived = { _, _ ->
-                gattStatus.value = "A GATT packet arrived. It was not passed to chat because secure session framing is not integrated."
+            onBytesReceived = { device, bytes ->
+                val reassembler = gattServerReassemblers.getOrPut(device.address) { ArixGattPacketReassembler() }
+                try {
+                    val packet = reassembler.accept(bytes)
+                    if (packet != null) gattStatus.value = "Complete GATT packet reassembled (${packet.size} bytes). Secure session verification is still required; packet was not passed to chat."
+                } catch (error: IllegalArgumentException) {
+                    gattStatus.value = "Rejected malformed GATT packet: ${error.message ?: "invalid chunk"}"
+                }
             }
         )
     }
@@ -80,8 +88,13 @@ internal fun OfflineServerScreen() {
             context = context,
             onStatus = { gattStatus.value = it },
             onConnectionChanged = { gattConnected.value = it },
-            onBytesReceived = { _ ->
-                gattStatus.value = "GATT notification received. It was not passed to chat because secure session framing is not integrated."
+            onBytesReceived = { bytes ->
+                try {
+                    val packet = gattClientReassembler.accept(bytes)
+                    if (packet != null) gattStatus.value = "Complete GATT notification packet reassembled (${packet.size} bytes). Secure session verification is still required; packet was not passed to chat."
+                } catch (error: IllegalArgumentException) {
+                    gattStatus.value = "Rejected malformed GATT notification: ${error.message ?: "invalid chunk"}"
+                }
             }
         )
     }
@@ -138,7 +151,7 @@ internal fun OfflineServerScreen() {
     }
 
     DisposableEffect(manager) {
-        onDispose { manager.stopAll(); bleDiscovery.stop(); gattScanner.stop(); gattClient.close(); gattServer.close() }
+        onDispose { manager.stopAll(); bleDiscovery.stop(); gattScanner.stop(); gattClient.close(); gattServer.close(); gattClientReassembler.clear(); gattServerReassemblers.clear() }
     }
 
     Column(
@@ -171,7 +184,7 @@ internal fun OfflineServerScreen() {
                         }
                     }
                     OutlinedButton(
-                        onClick = { manager.stopAll(); bleDiscovery.stop(); gattScanner.stop(); gattClient.close(); gattServer.close(); peers.clear(); blePeers.clear(); gattPeers.clear(); connected.clear(); status.value = "Nearby services stopped."; gattStatus.value = "BLE GATT services stopped." },
+                        onClick = { manager.stopAll(); bleDiscovery.stop(); gattScanner.stop(); gattClient.close(); gattServer.close(); gattClientReassembler.clear(); gattServerReassemblers.clear(); peers.clear(); blePeers.clear(); gattPeers.clear(); connected.clear(); status.value = "Nearby services stopped."; gattStatus.value = "BLE GATT services stopped." },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Stop Offline Server") }
                 }
@@ -193,7 +206,7 @@ internal fun OfflineServerScreen() {
                     ) { Text("Scan GATT Peers") }
                 }
                 OutlinedButton(
-                    onClick = { gattScanner.stop(); gattPeers.clear(); gattClient.close(); gattStatus.value = "GATT scan stopped and client disconnected." },
+                    onClick = { gattScanner.stop(); gattPeers.clear(); gattClient.close(); gattClientReassembler.clear(); gattServerReassemblers.clear(); gattStatus.value = "GATT scan stopped and client disconnected." },
                     enabled = permissionGranted,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Stop GATT Scan / Disconnect Client") }
