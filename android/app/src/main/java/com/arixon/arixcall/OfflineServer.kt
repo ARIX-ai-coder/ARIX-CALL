@@ -31,6 +31,9 @@ internal fun OfflineServerScreen() {
     val status = remember { mutableStateOf("Start visibility on one phone and discovery on the other.") }
     val peers = remember { mutableStateMapOf<String, String>() }
     val blePeers = remember { mutableStateMapOf<String, String>() }
+    val gattPeers = remember { mutableStateMapOf<String, Pair<android.bluetooth.BluetoothDevice, Int>>() }
+    val gattConnected = remember { mutableStateOf(false) }
+    val gattStatus = remember { mutableStateOf("GATT transport is idle. It is not yet enabled for chat messages.") }
     val connected = remember { mutableStateListOf<String>() }
     val messages = remember { mutableStateListOf<String>() }
     val roomStore = remember(context) { OfflineRoomStore(context) }
@@ -48,6 +51,38 @@ internal fun OfflineServerScreen() {
                 blePeers[nodeId] = "Node ${nodeId.take(8)} • ${rssi} dBm" + if (modes.isBlank()) "" else " • $modes"
             },
             onPeerLost = { nodeId -> blePeers.remove(nodeId) }
+        )
+    }
+    val gattScanner = remember(context) {
+        ArixBleGattScanner(
+            context = context,
+            onStatus = { gattStatus.value = it },
+            onDeviceFound = { device, rssi ->
+                gattPeers[device.hashCode().toString()] = device to rssi
+            },
+            onDeviceLost = { key -> gattPeers.remove(key) }
+        )
+    }
+    val gattServer = remember(context) {
+        ArixBleGattServer(
+            context = context,
+            onStatus = { gattStatus.value = it },
+            onPeerState = { _, isConnected ->
+                if (isConnected) gattStatus.value = "A GATT peer connected. Identity verification is still required."
+            },
+            onBytesReceived = { _, _ ->
+                gattStatus.value = "A GATT packet arrived. It was not passed to chat because secure session framing is not integrated."
+            }
+        )
+    }
+    val gattClient = remember(context) {
+        ArixBleGattClient(
+            context = context,
+            onStatus = { gattStatus.value = it },
+            onConnectionChanged = { gattConnected.value = it },
+            onBytesReceived = { _ ->
+                gattStatus.value = "GATT notification received. It was not passed to chat because secure session framing is not integrated."
+            }
         )
     }
     val incoming = remember { mutableStateOf<OfflineIncomingRequest?>(null) }
@@ -103,7 +138,7 @@ internal fun OfflineServerScreen() {
     }
 
     DisposableEffect(manager) {
-        onDispose { manager.stopAll(); bleDiscovery.stop() }
+        onDispose { manager.stopAll(); bleDiscovery.stop(); gattScanner.stop(); gattClient.close(); gattServer.close() }
     }
 
     Column(
@@ -136,7 +171,7 @@ internal fun OfflineServerScreen() {
                         }
                     }
                     OutlinedButton(
-                        onClick = { manager.stopAll(); bleDiscovery.stop(); peers.clear(); blePeers.clear(); connected.clear(); status.value = "Nearby services stopped." },
+                        onClick = { manager.stopAll(); bleDiscovery.stop(); gattScanner.stop(); gattClient.close(); gattServer.close(); peers.clear(); blePeers.clear(); gattPeers.clear(); connected.clear(); status.value = "Nearby services stopped."; gattStatus.value = "BLE GATT services stopped." },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Stop Offline Server") }
                 }
@@ -145,6 +180,24 @@ internal fun OfflineServerScreen() {
                     enabled = permissionGranted,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (permissionGranted) "Start ARIX BLE Mesh Discovery" else "Grant permissions to use BLE discovery") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { gattServer.start() },
+                        enabled = permissionGranted,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Start GATT Server") }
+                    OutlinedButton(
+                        onClick = { gattScanner.start() },
+                        enabled = permissionGranted,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Scan GATT Peers") }
+                }
+                OutlinedButton(
+                    onClick = { gattScanner.stop(); gattPeers.clear(); gattClient.close(); gattStatus.value = "GATT scan stopped and client disconnected." },
+                    enabled = permissionGranted,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Stop GATT Scan / Disconnect Client") }
+                Text(gattStatus.value, color = Color(0xFFBBBBBB), fontSize = 11.sp)
             }
         }
 
@@ -156,6 +209,30 @@ internal fun OfflineServerScreen() {
             }
         } else {
             Text("No ARIX BLE nodes detected yet.", color = Color(0xFF999999), fontSize = 12.sp)
+        }
+
+        Text("ARIX CONNECTABLE GATT PEERS (${gattPeers.size})", color = Color(0xFFD8AE55), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+        Text("Connectable BLE transport diagnostic only. No chat data, identity claims, or plaintext messages are sent over this path yet.", color = Color(0xFF999999), fontSize = 11.sp)
+        if (gattPeers.isEmpty()) {
+            Text("No connectable ARIX GATT peers detected. On another phone, start its GATT Server.", color = Color(0xFF999999), fontSize = 12.sp)
+        } else {
+            gattPeers.entries.toList().forEach { entry ->
+                Surface(color = Color(0xFF171717), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f)) {
+                            Text("ARIX BLE device", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Signal: ${entry.value.second} dBm", color = Color(0xFF999999), fontSize = 11.sp)
+                        }
+                        Button(
+                            onClick = { gattClient.connect(entry.value.first) },
+                            enabled = !gattConnected.value
+                        ) { Text("Connect") }
+                    }
+                }
+            }
+        }
+        if (gattConnected.value) {
+            Text("GATT link connected • transport only • not E2EE chat", color = Color(0xFFFFCC80), fontSize = 11.sp)
         }
 
         Text("NEARBY ARIX CALL USERS (${peers.size})", color = Color(0xFFD8AE55), fontWeight = FontWeight.Bold, fontSize = 11.sp)
