@@ -46,5 +46,6 @@ dependencies {
     implementation("io.github.webrtc-sdk:android:150.7871.10")
     // Offline peer-to-peer transport over nearby radios with authenticated encrypted connections.
     implementation("com.google.android.gms:play-services-nearby:19.3.0")
+    testImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
