@@ -196,7 +196,34 @@ internal class ArixBleGattClient(
         }
     }
 
-    /** Queues one transport chunk. Larger frames must be fragmented by the caller. */
+    /**
+     * Queues one complete already-encrypted packet. Fragmentation is sized to the
+     * negotiated ATT value (MTU - 3); enqueue is atomic so partial packets are not
+     * silently left in the queue. Large packets are rejected when the bounded queue
+     * cannot hold all fragments; caller may retry after the queue drains.
+     */
+    @Synchronized
+    fun sendPacket(ciphertext: ByteArray): Boolean {
+        if (!connected || !notificationsEnabled || ciphertext.isEmpty()) return false
+        val maxGattValueBytes = (mtu - 3).coerceAtLeast(20)
+        val chunks = try {
+            ArixGattPacketCodec.fragment(ciphertext, maxGattValueBytes)
+        } catch (error: IllegalArgumentException) {
+            onStatus("BLE packet could not be framed: ${error.message ?: "invalid packet"}.")
+            return false
+        }
+        if (chunks.any { it.size > maxGattValueBytes }) return false
+        if (writeQueue.size + chunks.size > MAX_QUEUED_CHUNKS) {
+            onStatus("BLE send queue is full for this packet; retry after pending writes drain.")
+            return false
+        }
+        chunks.forEach { writeQueue.addLast(it) }
+        onStatus("Queued encrypted BLE packet (${chunks.size} chunks).")
+        pumpWrites()
+        return true
+    }
+
+    /** Queues one pre-framed transport chunk. */
     @Synchronized
     fun sendChunk(bytes: ByteArray): Boolean {
         val maxChunk = (mtu - 3).coerceAtLeast(20)
