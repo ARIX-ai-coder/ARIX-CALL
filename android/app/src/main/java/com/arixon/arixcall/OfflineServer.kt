@@ -32,7 +32,9 @@ internal fun OfflineServerScreen() {
     val peers = remember { mutableStateMapOf<String, String>() }
     val connected = remember { mutableStateListOf<String>() }
     val messages = remember { mutableStateListOf<String>() }
-    val publicRoomMessages = remember { mutableStateListOf<String>() }
+    val roomStore = remember(context) { OfflineRoomStore(context) }
+    val publicRoomMessages = remember { mutableStateListOf<OfflineRoomMessage>() }
+    LaunchedEffect(roomStore) { publicRoomMessages.addAll(roomStore.getRecent()) }
     val incoming = remember { mutableStateOf<OfflineIncomingRequest?>(null) }
     val displayName = remember { mutableStateOf("ARIX CALL user") }
     val draft = remember { mutableStateOf("") }
@@ -72,8 +74,10 @@ internal fun OfflineServerScreen() {
                 val name = peers[id] ?: "Nearby user"
                 messages.add("$name: $text")
             },
-            onRoomMessage = { _, sender, text ->
-                publicRoomMessages.add("$sender: $text")
+            hasSeenRoomMessage = { messageId -> roomStore.hasMessage(messageId) },
+            onRoomMessage = { messageId, sender, text, isMine ->
+                val message = OfflineRoomMessage(messageId, sender, text, System.currentTimeMillis(), isMine)
+                if (roomStore.insert(message)) publicRoomMessages.add(message)
             }
         )
     }
@@ -148,9 +152,12 @@ internal fun OfflineServerScreen() {
             Text("ARIX NEARBY PUBLIC ROOM", color = Color(0xFFD8AE55), fontWeight = FontWeight.Bold, fontSize = 11.sp)
             Text("Public messages are shared with connected nearby peers and relayed up to 4 hops.", color = Color(0xFF999999), fontSize = 11.sp)
             LazyColumn(Modifier.heightIn(max = 180.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                items(publicRoomMessages) { message ->
+                items(publicRoomMessages, key = { it.id }) { message ->
                     Surface(color = Color(0xFF171717), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        Text(message, color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(10.dp))
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(if (message.isMine) "You" else message.sender, color = Color(0xFFD8AE55), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(message.body, color = Color.White, fontSize = 13.sp)
+                        }
                     }
                 }
             }
@@ -165,9 +172,12 @@ internal fun OfflineServerScreen() {
                 Button(onClick = {
                     val message = draft.value.trim()
                     if (message.isNotEmpty()) {
-                        manager.sendPublicRoomMessage(displayName.value, message)
-                        publicRoomMessages.add("You: $message")
-                        draft.value = ""
+                        val messageId = manager.sendPublicRoomMessage(displayName.value, message)
+                        if (messageId != null) {
+                            val saved = OfflineRoomMessage(messageId, displayName.value, message, System.currentTimeMillis(), true)
+                            if (roomStore.insert(saved)) publicRoomMessages.add(saved)
+                            draft.value = ""
+                        }
                     }
                 }) { Text("Send") }
             }
