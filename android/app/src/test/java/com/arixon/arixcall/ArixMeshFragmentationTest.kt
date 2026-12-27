@@ -25,13 +25,15 @@ class ArixMeshFragmentationTest {
 
     @Test
     fun acceptsIdenticalDuplicateWithoutDoubleCounting() {
-        val frames = ArixMeshFragmenter.fragment(ByteArray(700) { it.toByte() }, 4L)
+        val input = ByteArray(1_200) { it.toByte() }
+        val frames = ArixMeshFragmenter.fragment(input, 4L)
         val reassembler = ArixMeshReassembler()
 
         assertNull(reassembler.accept(frames[0]))
         assertNull(reassembler.accept(frames[0]))
         assertEquals(frames[0].payload.size, reassembler.bufferedByteCount())
-        assertArrayEquals(frames[1].payload, reassembler.accept(frames[1]))
+        assertNull(reassembler.accept(frames[1]))
+        assertArrayEquals(input, reassembler.accept(frames[2]))
     }
 
     @Test
