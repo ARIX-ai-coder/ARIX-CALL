@@ -11,6 +11,7 @@ import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
@@ -103,12 +104,14 @@ internal class ArixBleMeshDiscovery(
                 .setIncludeDeviceName(false)
                 .addServiceData(SERVICE, payload)
                 .build()
-            val settings = AdvertiseSettings.Builder()
+            val settingsBuilder = AdvertiseSettings.Builder()
                 .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
                 .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_LOW)
-                .setConnectable(false)
                 .setTimeout(0)
-                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                settingsBuilder.setConnectable(false)
+            }
+            val settings = settingsBuilder.build()
 
             val localAdvertiser = advertiser
             if (localAdvertiser != null && !advertising) {
