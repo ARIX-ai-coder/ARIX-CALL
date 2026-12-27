@@ -52,7 +52,7 @@ internal class ArixMeshReliability(
                 it.sequence == first.sequence &&
                 it.fragmentCount == first.fragmentCount &&
                 it.fragmentIndex in frames.indices
-        }) { "Frames must be one complete, consistently indexed message." }
+        } && frames.map { it.fragmentIndex }.sorted() == frames.indices.toList()) { "Frames must be one complete, consistently indexed message." }
         val key = MessageKey(first.messageId, first.sequence)
         if (pending.containsKey(key)) return false
         if (pending.size >= maxPendingMessages) return false
@@ -111,11 +111,6 @@ internal class ArixMeshReliability(
     @Synchronized
     fun clear() = pending.clear()
 
-    companion object Defaults {
-        const val DEFAULT_ACK_TIMEOUT_MS = 1_500L
-        const val DEFAULT_MAX_ATTEMPTS = 4
-        const val DEFAULT_MAX_PENDING_MESSAGES = 64
-    }
 }
 
 /** Creates a per-fragment ACK envelope; authenticate it in the active session before transmission. */
