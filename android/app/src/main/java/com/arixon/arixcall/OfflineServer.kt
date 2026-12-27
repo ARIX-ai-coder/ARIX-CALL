@@ -142,8 +142,9 @@ internal fun OfflineServerScreen() {
                 }
                 OutlinedButton(
                     onClick = { bleDiscovery.start() },
+                    enabled = permissionGranted,
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Start ARIX BLE Mesh Discovery") }
+                ) { Text(if (permissionGranted) "Start ARIX BLE Mesh Discovery" else "Grant permissions to use BLE discovery") }
             }
         }
 
