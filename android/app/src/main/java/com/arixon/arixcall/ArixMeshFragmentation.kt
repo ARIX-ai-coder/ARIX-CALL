@@ -94,7 +94,7 @@ internal class ArixMeshReassembler(
         val existing = current.parts[frame.fragmentIndex]
         if (existing != null) {
             if (!existing.contentEquals(frame.payload)) {
-                discard(key, assembly)
+                discard(key, current)
                 throw IllegalArgumentException("Conflicting duplicate fragment.")
             }
             current.updatedAt = now
