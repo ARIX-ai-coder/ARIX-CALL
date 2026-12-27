@@ -30,11 +30,26 @@ internal fun OfflineServerScreen() {
     val context = LocalContext.current
     val status = remember { mutableStateOf("Start visibility on one phone and discovery on the other.") }
     val peers = remember { mutableStateMapOf<String, String>() }
+    val blePeers = remember { mutableStateMapOf<String, String>() }
     val connected = remember { mutableStateListOf<String>() }
     val messages = remember { mutableStateListOf<String>() }
     val roomStore = remember(context) { OfflineRoomStore(context) }
     val publicRoomMessages = remember { mutableStateListOf<OfflineRoomMessage>() }
     LaunchedEffect(roomStore) { publicRoomMessages.addAll(roomStore.getRecent()) }
+    val bleDiscovery = remember(context) {
+        ArixBleMeshDiscovery(
+            context = context,
+            onStatus = { status.value = it },
+            onPeerFound = { nodeId, rssi, capabilities ->
+                val modes = buildList {
+                    if (capabilities and 0x01 != 0) add("Room")
+                    if (capabilities and 0x02 != 0) add("Relay")
+                }.joinToString(" • ")
+                blePeers[nodeId] = "Node ${nodeId.take(8)} • ${rssi} dBm" + if (modes.isBlank()) "" else " • $modes"
+            },
+            onPeerLost = { nodeId -> blePeers.remove(nodeId) }
+        )
+    }
     val incoming = remember { mutableStateOf<OfflineIncomingRequest?>(null) }
     val displayName = remember { mutableStateOf("ARIX CALL user") }
     val draft = remember { mutableStateOf("") }
@@ -88,7 +103,7 @@ internal fun OfflineServerScreen() {
     }
 
     DisposableEffect(manager) {
-        onDispose { manager.stopAll() }
+        onDispose { manager.stopAll(); bleDiscovery.stop() }
     }
 
     Column(
@@ -121,11 +136,25 @@ internal fun OfflineServerScreen() {
                         }
                     }
                     OutlinedButton(
-                        onClick = { manager.stopAll(); peers.clear(); connected.clear(); status.value = "Nearby services stopped." },
+                        onClick = { manager.stopAll(); bleDiscovery.stop(); peers.clear(); blePeers.clear(); connected.clear(); status.value = "Nearby services stopped." },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Stop Offline Server") }
                 }
+                OutlinedButton(
+                    onClick = { bleDiscovery.start() },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Start ARIX BLE Mesh Discovery") }
             }
+        }
+
+        Text("ARIX BLE MESH NODES (${blePeers.size})", color = Color(0xFFD8AE55), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+        Text("BLE beacons discover nearby nodes. Chat transport still uses the authenticated Nearby connection.", color = Color(0xFF999999), fontSize = 11.sp)
+        if (blePeers.isNotEmpty()) {
+            blePeers.values.forEach { node ->
+                Text(node, color = Color.White, fontSize = 12.sp)
+            }
+        } else {
+            Text("No ARIX BLE nodes detected yet.", color = Color(0xFF999999), fontSize = 12.sp)
         }
 
         Text("NEARBY ARIX CALL USERS (${peers.size})", color = Color(0xFFD8AE55), fontWeight = FontWeight.Bold, fontSize = 11.sp)
