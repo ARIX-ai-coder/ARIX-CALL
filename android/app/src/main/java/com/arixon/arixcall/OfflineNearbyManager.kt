@@ -64,10 +64,21 @@ internal class OfflineNearbyManager(
                 if (ttl !in 0..MAX_ROOM_TTL || body.isBlank()) return
                 if (body.toByteArray(Charsets.UTF_8).size > MAX_ROOM_BODY_BYTES) return
                 if (!seenRoomMessageIds.add(messageId)) return
-                if (hasSeenRoomMessage(messageId)) return
+                // The database is authoritative across restarts. If its lookup fails,
+                // fail closed and allow a later retransmission to retry.
+                val alreadyStored = runCatching { hasSeenRoomMessage(messageId) }.getOrDefault(true)
+                if (alreadyStored) {
+                    seenRoomMessageIds.remove(messageId)
+                    return
+                }
                 // Persist before relaying: a relay must never forward a message it cannot
-                // deduplicate after restart.
-                if (!onRoomMessage(messageId, senderName, body, false)) return
+                // deduplicate after restart. Roll back the in-memory marker if persistence
+                // fails so a later retransmission can retry instead of being dropped forever.
+                val stored = runCatching { onRoomMessage(messageId, senderName, body, false) }.getOrDefault(false)
+                if (!stored) {
+                    seenRoomMessageIds.remove(messageId)
+                    return
+                }
                 if (ttl > 0) {
                     val forwarded = "ARIXROOM|$messageId|${ttl - 1}|$senderName|$body"
                     connectedPeers.filter { it != endpointId }.forEach { peerId ->
