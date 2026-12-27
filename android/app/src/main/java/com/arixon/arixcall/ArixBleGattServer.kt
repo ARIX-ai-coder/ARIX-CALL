@@ -14,6 +14,7 @@ import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
+import android.os.Build
 import android.os.ParcelUuid
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArraySet
@@ -220,12 +221,16 @@ internal class ArixBleGattServer(
     private fun startAdvertising() {
         if (!started || !serviceReady || advertising) return
         try {
-            val settings = AdvertiseSettings.Builder()
+            val settingsBuilder = AdvertiseSettings.Builder()
                 .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
                 .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_LOW)
-                .setConnectable(true)
                 .setTimeout(0)
-                .build()
+            // setConnectable was added in API 26; older Android BLE advertisements
+            // are connectable by default.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                settingsBuilder.setConnectable(true)
+            }
+            val settings = settingsBuilder.build()
             val data = AdvertiseData.Builder()
                 .setIncludeDeviceName(false)
                 .addServiceUuid(ParcelUuid(SERVICE_UUID))
