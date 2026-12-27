@@ -14,6 +14,26 @@ class ArixGattPacketCodecTest {
         assertArrayEquals(packet, result)
     }
 
+    @Test fun supportsDefaultMtuTwentyByteAttValue() {
+        val packet = ByteArray(1_337) { (it * 7).toByte() }
+        val chunks = ArixGattPacketCodec.fragment(packet, 20)
+        assertTrue(chunks.all { it.size <= 20 })
+        assertTrue(chunks.size <= ArixGattPacketCodec.MAX_CHUNKS)
+        val reassembler = ArixGattPacketReassembler()
+        var result: ByteArray? = null
+        chunks.shuffled().forEach { result = reassembler.accept(it) ?: result }
+        assertArrayEquals(packet, result)
+    }
+
+    @Test fun packetTokenRoundTripsForReassembly() {
+        val id = UUID.fromString("00000000-0000-0000-1234-56789abcdef0")
+        val encoded = ArixGattPacketCodec.fragment(byteArrayOf(1, 2, 3), 20, id).single()
+        val decoded = ArixGattPacketCodec.decode(encoded)
+        assertEquals(UUID(0L, 0x56789abcdef0L), decoded.packetId)
+        assertEquals(0, decoded.index)
+        assertEquals(1, decoded.count)
+    }
+
     @Test fun identicalDuplicateChunkIsIgnored() {
         val chunks = ArixGattPacketCodec.fragment(ByteArray(100) { it.toByte() }, 48)
         val reassembler = ArixGattPacketReassembler()
