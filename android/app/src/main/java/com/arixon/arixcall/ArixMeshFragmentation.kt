@@ -70,7 +70,11 @@ internal class ArixMeshReassembler(
     @Synchronized
     fun accept(frame: ArixMeshFrameCodec.Frame): ByteArray? {
         require(frame.kind == ArixMeshFrameCodec.KIND_DATA) { "Only data frames can be reassembled." }
+        require(frame.sequence >= 0L) { "Sequence must not be negative." }
+        require(frame.fragmentCount in 1..ArixMeshFrameCodec.MAX_FRAGMENTS) { "Invalid fragment count." }
+        require(frame.fragmentIndex in 0 until frame.fragmentCount) { "Invalid fragment index." }
         require(frame.payload.isNotEmpty()) { "Empty data fragments are not accepted." }
+        require(frame.payload.size <= ArixMeshFrameCodec.MAX_FRAGMENT_PAYLOAD) { "Fragment payload is too large." }
 
         val now = nowMillis()
         expireOld(now)
@@ -85,40 +89,41 @@ internal class ArixMeshReassembler(
             discard(key, assembly)
             throw IllegalArgumentException("Fragment metadata changed during reassembly.")
         }
+        val current = assembly ?: throw IllegalStateException("Could not create fragment assembly.")
 
-        val existing = assembly.parts[frame.fragmentIndex]
+        val existing = current.parts[frame.fragmentIndex]
         if (existing != null) {
             if (!existing.contentEquals(frame.payload)) {
                 discard(key, assembly)
                 throw IllegalArgumentException("Conflicting duplicate fragment.")
             }
-            assembly.updatedAt = now
+            current.updatedAt = now
             return null
         }
 
-        require(assembly.totalBytes + frame.payload.size <= MAX_MESSAGE_BYTES) {
-            discard(key, assembly)
+        require(current.totalBytes + frame.payload.size <= MAX_MESSAGE_BYTES) {
+            discard(key, current)
             "Reassembled message exceeds the size limit."
         }
         require(bufferedBytes + frame.payload.size <= MAX_BUFFERED_BYTES) {
-            discard(key, assembly)
+            discard(key, current)
             "ARIX reassembly memory limit reached."
         }
 
-        assembly.parts[frame.fragmentIndex] = frame.payload.copyOf()
-        assembly.receivedCount += 1
-        assembly.totalBytes += frame.payload.size
-        assembly.updatedAt = now
+        current.parts[frame.fragmentIndex] = frame.payload.copyOf()
+        current.receivedCount += 1
+        current.totalBytes += frame.payload.size
+        current.updatedAt = now
         bufferedBytes += frame.payload.size
 
-        if (assembly.receivedCount != assembly.fragmentCount) return null
+        if (current.receivedCount != current.fragmentCount) return null
 
-        val output = ByteArrayOutputStream(assembly.totalBytes)
-        assembly.parts.forEach { part ->
+        val output = ByteArrayOutputStream(current.totalBytes)
+        current.parts.forEach { part ->
             val bytes = part ?: throw IllegalStateException("Missing fragment in completed message.")
             output.write(bytes)
         }
-        discard(key, assembly)
+        discard(key, current)
         return output.toByteArray()
     }
 
