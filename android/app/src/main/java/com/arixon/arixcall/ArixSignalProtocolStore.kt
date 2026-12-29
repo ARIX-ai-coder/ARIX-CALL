@@ -273,10 +273,7 @@ internal class ArixSignalProtocolStore private constructor(
         val pinned = objectAt("signal_trusted_identities").optString(uid, "")
         val accepted = objectAt("signal_remote_identities").optString("$uid:1", "")
         val session = objectAt("signal_sessions").optString("$uid:1", "")
-        return pinned.isNotBlank() &&
-            accepted.isNotBlank() &&
-            session.isNotBlank() &&
-            pinned == accepted
+        return ArixSignalSessionTrust.isConsistent(pinned, accepted, session)
     }
 
     /** Call only after the displayed fingerprint was compared independently by the user. */
