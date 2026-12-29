@@ -33,6 +33,15 @@ internal fun OfflineServerScreen() {
     val blePeers = remember { mutableStateMapOf<String, String>() }
     val gattPeers = remember { mutableStateMapOf<String, Pair<android.bluetooth.BluetoothDevice, Int>>() }
     val gattConnected = remember { mutableStateOf(false) }
+    val gattServerPeers = remember { mutableStateMapOf<String, android.bluetooth.BluetoothDevice>() }
+    val serverSignalBridges = remember { mutableStateMapOf<String, ArixSignalBleGattBridge>() }
+    val clientSignalBridge = remember { mutableStateOf<ArixSignalBleGattBridge?>(null) }
+    val accountPrefs = remember(context) { context.getSharedPreferences("arix_call_local", android.content.Context.MODE_PRIVATE) }
+    val accountJson = remember(context) { runCatching { org.json.JSONObject(LocalVault.decrypt(context, accountPrefs.getString("arix_account_encrypted", null)) ?: "{}") }.getOrNull() }
+    val localUid = accountJson?.optString("uid", "") ?: ""
+    val peerUidInput = remember { mutableStateOf("") }
+    val e2eeChatMessages = remember { mutableStateListOf<String>() }
+    val e2eeDraft = remember { mutableStateOf("") }
     val gattClientReassembler = remember { ArixGattPacketReassembler() }
     val gattServerReassemblers = remember { java.util.concurrent.ConcurrentHashMap<String, ArixGattPacketReassembler>() }
     val gattStatus = remember { mutableStateOf("GATT transport is idle. It is not yet enabled for chat messages.") }
@@ -71,19 +80,18 @@ internal fun OfflineServerScreen() {
             onStatus = { gattStatus.value = it },
             onPeerState = { device, isConnected ->
                 if (isConnected) {
-                    gattStatus.value = "A GATT peer connected. Identity verification is still required."
+                    gattServerPeers[device.address] = device
+                    gattStatus.value = "GATT peer connected. Select its verified ARIX UID before encrypted chat."
                 } else {
+                    gattServerPeers.remove(device.address)
+                    serverSignalBridges.remove(device.address)?.close()
                     gattServerReassemblers.remove(device.address)?.clear()
                 }
             },
             onBytesReceived = { device, bytes ->
-                val reassembler = gattServerReassemblers.getOrPut(device.address) { ArixGattPacketReassembler() }
-                try {
-                    val packet = reassembler.accept(bytes)
-                    if (packet != null) gattStatus.value = "Complete GATT packet reassembled (${packet.size} bytes). Secure session verification is still required; packet was not passed to chat."
-                } catch (error: IllegalArgumentException) {
-                    gattStatus.value = "Rejected malformed GATT packet: ${error.message ?: "invalid chunk"}"
-                }
+                val bridge = serverSignalBridges[device.address]
+                if (bridge != null) bridge.receiveGattChunk(bytes)
+                else gattStatus.value = "Dropped GATT data: no verified Signal bridge is attached to this peer."
             }
         )
     }
@@ -93,15 +101,16 @@ internal fun OfflineServerScreen() {
             onStatus = { gattStatus.value = it },
             onConnectionChanged = {
                 gattConnected.value = it
-                if (!it) gattClientReassembler.clear()
+                if (!it) {
+                    clientSignalBridge.value?.close()
+                    clientSignalBridge.value = null
+                    gattClientReassembler.clear()
+                }
             },
             onBytesReceived = { bytes ->
-                try {
-                    val packet = gattClientReassembler.accept(bytes)
-                    if (packet != null) gattStatus.value = "Complete GATT notification packet reassembled (${packet.size} bytes). Secure session verification is still required; packet was not passed to chat."
-                } catch (error: IllegalArgumentException) {
-                    gattStatus.value = "Rejected malformed GATT notification: ${error.message ?: "invalid chunk"}"
-                }
+                val bridge = clientSignalBridge.value
+                if (bridge != null) bridge.receiveGattChunk(bytes)
+                else gattStatus.value = "Dropped GATT notification: no verified Signal bridge is attached."
             }
         )
     }
@@ -158,7 +167,13 @@ internal fun OfflineServerScreen() {
     }
 
     DisposableEffect(manager) {
-        onDispose { manager.stopAll(); bleDiscovery.stop(); gattScanner.stop(); gattClient.close(); gattServer.close(); gattClientReassembler.clear(); gattServerReassemblers.clear() }
+        onDispose {
+            clientSignalBridge.value?.close()
+            serverSignalBridges.values.forEach { it.close() }
+            serverSignalBridges.clear()
+            manager.stopAll(); bleDiscovery.stop(); gattScanner.stop(); gattClient.close(); gattServer.close()
+            gattClientReassembler.clear(); gattServerReassemblers.clear()
+        }
     }
 
     Column(
@@ -218,6 +233,62 @@ internal fun OfflineServerScreen() {
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Stop GATT Scan / Disconnect Client") }
                 Text(gattStatus.value, color = Color(0xFFBBBBBB), fontSize = 11.sp)
+                HorizontalDivider(color = Color(0xFF383027))
+                Text("VERIFIED SIGNAL • BLE PRIVATE CHAT", color = Color(0xFFD8AE55), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Text("Your account UID: ${if (localUid.matches(Regex("^[0-9]{10}$"))) localUid else "Sign in first"}", color = Color(0xFFBBBBBB), fontSize = 11.sp)
+                OutlinedTextField(value = peerUidInput.value, onValueChange = { peerUidInput.value = it.filter(Char::isDigit).take(10) }, label = { Text("Verified contact's 10-digit UID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Button(
+                    onClick = {
+                        val peerUid = peerUidInput.value
+                        if (!localUid.matches(Regex("^[0-9]{10}$")) || !peerUid.matches(Regex("^[0-9]{10}$")) || peerUid == localUid) {
+                            gattStatus.value = "Sign in and enter a different valid 10-digit contact UID."
+                        } else if (!gattConnected.value) {
+                            gattStatus.value = "Connect to the contact's GATT server first."
+                        } else runCatching {
+                            clientSignalBridge.value?.close()
+                            clientSignalBridge.value = ArixSignalBleGattBridge(context, localUid, peerUid,
+                                { packet -> gattClient.sendPacket(packet) },
+                                { _, message -> e2eeChatMessages.add("Peer • $message") },
+                                { message -> gattStatus.value = message })
+                        }.onFailure { gattStatus.value = "Secure BLE bridge refused: ${it.message ?: "verified session required"}" }
+                    },
+                    enabled = gattConnected.value && peerUidInput.value.length == 10 && localUid.length == 10,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Attach verified E2EE to connected client") }
+                gattServerPeers.values.forEach { device ->
+                    OutlinedButton(onClick = {
+                        val peerUid = peerUidInput.value
+                        if (!localUid.matches(Regex("^[0-9]{10}$")) || !peerUid.matches(Regex("^[0-9]{10}$")) || peerUid == localUid) {
+                            gattStatus.value = "Sign in and enter a different valid 10-digit contact UID."
+                        } else runCatching {
+                            serverSignalBridges.remove(device.address)?.close()
+                            serverSignalBridges[device.address] = ArixSignalBleGattBridge(context, localUid, peerUid,
+                                { packet -> gattServer.sendPacket(device, packet) },
+                                { _, message -> e2eeChatMessages.add("Peer • $message") },
+                                { message -> gattStatus.value = message })
+                        }.onFailure { gattStatus.value = "Secure BLE bridge refused: ${it.message ?: "verified session required"}" }
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Attach E2EE to server peer • ${device.address.takeLast(5)}")
+                    }
+                }
+                if (clientSignalBridge.value != null || serverSignalBridges.isNotEmpty()) {
+                    Text("PRIVATE BLE MESSAGES", color = Color(0xFFD8AE55), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    e2eeChatMessages.takeLast(30).forEach { line -> Text(line, color = Color.White, fontSize = 12.sp) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = e2eeDraft.value, onValueChange = { e2eeDraft.value = it.take(2000) },
+                            label = { Text("Encrypted private message") }, modifier = Modifier.weight(1f), singleLine = true)
+                        Button(onClick = {
+                            val message = e2eeDraft.value.trim()
+                            if (message.isNotEmpty()) {
+                                val sent = clientSignalBridge.value?.sendText(message)
+                                    ?: serverSignalBridges.values.firstOrNull()?.sendText(message)
+                                    ?: false
+                                if (sent) { e2eeChatMessages.add("You • $message"); e2eeDraft.value = "" }
+                                else gattStatus.value = "Message was not queued. Check the active verified bridge and BLE connection."
+                            }
+                        }) { Text("Send") }
+                    }
+                }
             }
         }
 
