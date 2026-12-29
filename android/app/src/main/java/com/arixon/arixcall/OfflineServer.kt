@@ -60,7 +60,7 @@ internal fun OfflineServerScreen() {
             context = context,
             onStatus = { gattStatus.value = it },
             onDeviceFound = { device, rssi ->
-                gattPeers[device.hashCode().toString()] = device to rssi
+                gattPeers[device.address] = device to rssi
             },
             onDeviceLost = { key -> gattPeers.remove(key) }
         )
