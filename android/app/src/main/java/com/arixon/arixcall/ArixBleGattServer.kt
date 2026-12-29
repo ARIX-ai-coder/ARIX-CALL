@@ -17,6 +17,8 @@ import android.content.Context
 import android.os.Build
 import android.os.ParcelUuid
 import java.util.UUID
+import java.util.ArrayDeque
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
@@ -47,6 +49,10 @@ internal class ArixBleGattServer(
     private val advertiser: BluetoothLeAdvertiser? get() = adapter?.bluetoothLeAdvertiser
     private val connectedDevices = CopyOnWriteArraySet<BluetoothDevice>()
     private val notificationSubscribers = CopyOnWriteArraySet<BluetoothDevice>()
+    private val peerMtu = ConcurrentHashMap<BluetoothDevice, Int>()
+    private val notificationQueues = ConcurrentHashMap<BluetoothDevice, ArrayDeque<ByteArray>>()
+    private val notificationInFlight = ConcurrentHashMap.newKeySet<BluetoothDevice>()
+    private val maxQueuedChunksPerPeer = 64
     @Volatile private var server: BluetoothGattServer? = null
     @Volatile private var serviceReady = false
     @Volatile private var advertising = false
@@ -81,6 +87,9 @@ internal class ArixBleGattServer(
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 connectedDevices.remove(device)
                 notificationSubscribers.remove(device)
+                peerMtu.remove(device)
+                notificationQueues.remove(device)
+                notificationInFlight.remove(device)
                 onPeerState(device, false)
                 onStatus("BLE GATT connection ended with status $status.")
                 return
@@ -88,16 +97,40 @@ internal class ArixBleGattServer(
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     connectedDevices.add(device)
+                    peerMtu[device] = 23
                     onPeerState(device, true)
                     onStatus("A BLE GATT peer connected. Verify identity before exchanging messages.")
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     connectedDevices.remove(device)
                     notificationSubscribers.remove(device)
+                    peerMtu.remove(device)
+                    notificationQueues.remove(device)
+                    notificationInFlight.remove(device)
                     onPeerState(device, false)
                     onStatus("A BLE GATT peer disconnected.")
                 }
             }
+        }
+
+        override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
+            peerMtu[device] = mtu.coerceAtLeast(23)
+            onStatus("BLE GATT peer MTU updated: ${peerMtu[device]} bytes.")
+        }
+
+        override fun onNotificationSent(device: BluetoothDevice, status: Int) {
+            val queue = notificationQueues[device]
+            synchronized(queue ?: this) {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    queue?.clear()
+                    notificationInFlight.remove(device)
+                    onStatus("BLE notification failed (status $status); queued packet discarded.")
+                    return
+                }
+                if (queue != null && queue.isNotEmpty()) queue.removeFirst()
+                notificationInFlight.remove(device)
+            }
+            pumpNotifications(device)
         }
 
         override fun onDescriptorWriteRequest(
@@ -243,14 +276,64 @@ internal class ArixBleGattServer(
         }
     }
 
-    /** Sends one bounded notification to peers that enabled the notification descriptor. */
+    /**
+     * Queues a complete already-encrypted packet for one subscribed peer.
+     * Uses the peer's negotiated MTU and sends notifications one at a time.
+     */
+    fun sendPacket(device: BluetoothDevice, ciphertext: ByteArray): Boolean {
+        if (ciphertext.isEmpty() || !connectedDevices.contains(device) ||
+            !notificationSubscribers.contains(device)
+        ) return false
+        val maxValueBytes = (peerMtu[device] ?: 23) - 3
+        val chunks = try {
+            ArixGattPacketCodec.fragment(ciphertext, maxValueBytes)
+        } catch (error: IllegalArgumentException) {
+            onStatus("BLE notification packet could not be framed: ${error.message ?: "invalid packet"}.")
+            return false
+        }
+        val queue = notificationQueues.computeIfAbsent(device) { ArrayDeque() }
+        synchronized(queue) {
+            if (queue.size + chunks.size > maxQueuedChunksPerPeer) {
+                onStatus("BLE notification queue is full for this peer.")
+                return false
+            }
+            chunks.forEach { queue.addLast(it) }
+        }
+        pumpNotifications(device)
+        return true
+    }
+
+    /** Compatibility helper for sending one pre-framed notification value. */
     fun notifyPeer(device: BluetoothDevice, payload: ByteArray): Boolean {
-        if (payload.isEmpty() || payload.size > MAX_WRITE_BYTES ||
+        if (payload.isEmpty() || payload.size > (peerMtu[device] ?: 23) - 3 ||
             !connectedDevices.contains(device) || !notificationSubscribers.contains(device)
         ) return false
-        return try {
-            val localServer = server ?: return false
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
+        val queue = notificationQueues.computeIfAbsent(device) { ArrayDeque() }
+        synchronized(queue) {
+            if (queue.size >= maxQueuedChunksPerPeer) return false
+            queue.addLast(payload.copyOf())
+        }
+        pumpNotifications(device)
+        return true
+    }
+
+    private fun pumpNotifications(device: BluetoothDevice) {
+        if (!connectedDevices.contains(device) || !notificationSubscribers.contains(device)) return
+        val queue = notificationQueues[device] ?: return
+        val payload: ByteArray
+        synchronized(queue) {
+            if (!notificationInFlight.add(device)) return
+            payload = queue.peekFirst() ?: run {
+                notificationInFlight.remove(device)
+                return
+            }
+        }
+        try {
+            val localServer = server ?: run {
+                notificationInFlight.remove(device)
+                return
+            }
+            val initiated = if (Build.VERSION.SDK_INT >= 33) {
                 localServer.notifyCharacteristicChanged(device, notifyCharacteristic, false, payload) ==
                     android.bluetooth.BluetoothStatusCodes.SUCCESS
             } else {
@@ -259,9 +342,13 @@ internal class ArixBleGattServer(
                 @Suppress("DEPRECATION")
                 localServer.notifyCharacteristicChanged(device, notifyCharacteristic, false)
             }
+            if (!initiated) {
+                synchronized(queue) { notificationInFlight.remove(device) }
+                onStatus("Android could not queue the next BLE notification.")
+            }
         } catch (_: SecurityException) {
+            notificationInFlight.remove(device)
             onStatus("Bluetooth connection permission was revoked.")
-            false
         }
     }
 
@@ -278,6 +365,9 @@ internal class ArixBleGattServer(
         connectedDevices.forEach { onPeerState(it, false) }
         connectedDevices.clear()
         notificationSubscribers.clear()
+        peerMtu.clear()
+        notificationQueues.clear()
+        notificationInFlight.clear()
         try {
             server?.close()
         } catch (_: SecurityException) {
