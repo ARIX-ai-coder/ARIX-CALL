@@ -69,8 +69,12 @@ internal fun OfflineServerScreen() {
         ArixBleGattServer(
             context = context,
             onStatus = { gattStatus.value = it },
-            onPeerState = { _, isConnected ->
-                if (isConnected) gattStatus.value = "A GATT peer connected. Identity verification is still required."
+            onPeerState = { device, isConnected ->
+                if (isConnected) {
+                    gattStatus.value = "A GATT peer connected. Identity verification is still required."
+                } else {
+                    gattServerReassemblers.remove(device.address)?.clear()
+                }
             },
             onBytesReceived = { device, bytes ->
                 val reassembler = gattServerReassemblers.getOrPut(device.address) { ArixGattPacketReassembler() }
@@ -87,7 +91,10 @@ internal fun OfflineServerScreen() {
         ArixBleGattClient(
             context = context,
             onStatus = { gattStatus.value = it },
-            onConnectionChanged = { gattConnected.value = it },
+            onConnectionChanged = {
+                gattConnected.value = it
+                if (!it) gattClientReassembler.clear()
+            },
             onBytesReceived = { bytes ->
                 try {
                     val packet = gattClientReassembler.accept(bytes)
