@@ -26,8 +26,10 @@ internal object ArixSignalMeshChannelFactory {
         require(peerUid.matches(Regex("^[0-9]{10}$"))) { "Recipient UID is invalid." }
         require(localUid != peerUid) { "Cannot create a mesh session with yourself." }
 
-        val store = ArixSignalProtocolStore.open(context)
-        require(store.hasVerifiedPeerSession(peerUid)) {
+        val sessionReady = synchronized(ArixSignalProtocolClient) {
+            ArixSignalProtocolStore.open(context).hasVerifiedPeerSession(peerUid)
+        }
+        require(sessionReady) {
             "Verify the contact fingerprint and establish its Signal session before opening BLE mesh chat."
         }
 
