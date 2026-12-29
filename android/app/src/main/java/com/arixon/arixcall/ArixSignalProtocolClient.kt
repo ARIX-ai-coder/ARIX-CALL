@@ -2,7 +2,6 @@ package com.arixon.arixcall
 
 import android.content.Context
 import android.util.Base64
-import org.json.JSONObject
 import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.SessionBuilder
 import org.signal.libsignal.protocol.SessionCipher
@@ -13,7 +12,6 @@ import org.signal.libsignal.protocol.message.CiphertextMessage
 import org.signal.libsignal.protocol.message.PreKeySignalMessage
 import org.signal.libsignal.protocol.message.SignalMessage
 import org.signal.libsignal.protocol.state.PreKeyBundle
-import java.nio.ByteBuffer
 
 /**
  * Signal Protocol session operations for one registered device per ARIX UID.
@@ -34,7 +32,7 @@ internal object ArixSignalProtocolClient {
     fun establishSession(context: Context, api: String, token: String, localUid: String, peerUid: String) {
         require(api.startsWith("https://") && token.isNotBlank()) { "Secure sign-in is required." }
         val store = ArixSignalProtocolStore.open(context)
-        val (local, remote) = addresses(localUid, peerUid)
+        val (_, remote) = addresses(localUid, peerUid)
         if (store.containsSession(remote)) return
 
         val response = ArixApi.request(api, "/e2ee/prekeys/$peerUid", "GET", token = token)
@@ -89,41 +87,42 @@ internal object ArixSignalProtocolClient {
         SessionBuilder(store, store, store, store, remote).process(bundle)
     }
 
+    /** Encrypts arbitrary non-empty binary data with the established Signal session. */
     @Synchronized
-    fun encrypt(
-        context: Context,
-        localUid: String,
-        peerUid: String,
-        plaintext: String
-    ): String {
-        require(plaintext.isNotEmpty()) { "Message is empty." }
+    fun encryptBytes(context: Context, localUid: String, peerUid: String, plaintext: ByteArray): ByteArray {
+        require(plaintext.isNotEmpty()) { "Plaintext is empty." }
         val store = ArixSignalProtocolStore.open(context)
-        val (local, remote) = addresses(localUid, peerUid)
+        val (_, remote) = addresses(localUid, peerUid)
         require(store.containsSession(remote)) { "Secure session is not established yet." }
-        val encrypted = SessionCipher(store, store, store, store, store, remote).encrypt(plaintext.toByteArray(Charsets.UTF_8))
-        val serialized = encrypted.serialize()
-        return encode(byteArrayOf(encrypted.type.toByte()) + serialized)
+        val encrypted = SessionCipher(store, store, store, store, store, remote).encrypt(plaintext)
+        return byteArrayOf(encrypted.type.toByte()) + encrypted.serialize()
     }
 
+    /** Authenticates and decrypts a Signal ciphertext envelope. Returns null on failure. */
     @Synchronized
-    fun decrypt(
-        context: Context,
-        localUid: String,
-        peerUid: String,
-        ciphertextBase64Url: String
-    ): String {
-        val bytes = Base64.decode(ciphertextBase64Url, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-        require(bytes.size > 2) { "Encrypted message is truncated." }
-        val type = bytes[0].toInt() and 0xff
-        val serialized = bytes.copyOfRange(1, bytes.size)
+    fun decryptBytes(context: Context, localUid: String, peerUid: String, envelope: ByteArray): ByteArray {
+        require(envelope.size > 1) { "Encrypted message is truncated." }
+        val type = envelope[0].toInt() and 0xff
+        val serialized = envelope.copyOfRange(1, envelope.size)
         val store = ArixSignalProtocolStore.open(context)
-        val (local, remote) = addresses(localUid, peerUid)
+        val (_, remote) = addresses(localUid, peerUid)
         val cipher = SessionCipher(store, remote)
-        val plaintext = when (type) {
+        return when (type) {
             CiphertextMessage.PREKEY_TYPE -> cipher.decrypt(PreKeySignalMessage(serialized))
             CiphertextMessage.WHISPER_TYPE -> cipher.decrypt(SignalMessage(serialized))
             else -> error("Unsupported Signal message type: $type")
         }
-        return String(plaintext, Charsets.UTF_8)
+    }
+
+    @Synchronized
+    fun encrypt(context: Context, localUid: String, peerUid: String, plaintext: String): String {
+        require(plaintext.isNotEmpty()) { "Message is empty." }
+        return encode(encryptBytes(context, localUid, peerUid, plaintext.toByteArray(Charsets.UTF_8)))
+    }
+
+    @Synchronized
+    fun decrypt(context: Context, localUid: String, peerUid: String, ciphertextBase64Url: String): String {
+        val bytes = Base64.decode(ciphertextBase64Url, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        return String(decryptBytes(context, localUid, peerUid, bytes), Charsets.UTF_8)
     }
 }
