@@ -39,6 +39,9 @@ internal fun OfflineServerScreen() {
     val accountPrefs = remember(context) { context.getSharedPreferences("arix_call_local", android.content.Context.MODE_PRIVATE) }
     val accountJson = remember(context) { runCatching { org.json.JSONObject(LocalVault.decrypt(context, accountPrefs.getString("arix_account_encrypted", null)) ?: "{}") }.getOrNull() }
     val localUid = accountJson?.optString("uid", "") ?: ""
+    val accountToken = accountJson?.optString("token", "").orEmpty()
+    val apiUrl = accountPrefs.getString("arix_api_url", "").orEmpty()
+    val bridgeBusy = remember { mutableStateOf(false) }
     val peerUidInput = remember { mutableStateOf("") }
     val e2eeChatMessages = remember { mutableStateListOf<String>() }
     val e2eeDraft = remember { mutableStateOf("") }
@@ -244,15 +247,33 @@ internal fun OfflineServerScreen() {
                             gattStatus.value = "Sign in and enter a different valid 10-digit contact UID."
                         } else if (!gattConnected.value) {
                             gattStatus.value = "Connect to the contact's GATT server first."
-                        } else runCatching {
-                            clientSignalBridge.value?.close()
-                            clientSignalBridge.value = ArixSignalBleGattBridge(context, localUid, peerUid,
-                                { packet -> gattClient.sendPacket(packet) },
-                                { _, message -> e2eeChatMessages.add("Peer • $message") },
-                                { message -> gattStatus.value = message })
-                        }.onFailure { gattStatus.value = "Secure BLE bridge refused: ${it.message ?: "verified session required"}" }
+                        } else if (accountToken.isBlank() || !apiUrl.startsWith("https://")) {
+                            gattStatus.value = "Sign in and configure the secure API before attaching E2EE."
+                        } else {
+                            bridgeBusy.value = true
+                            gattStatus.value = "Checking accepted-contact permission..."
+                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                                val allowed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    runCatching {
+                                        val contacts = ArixApi.request(apiUrl, "/contacts", "GET", token = accountToken)
+                                        val accepted = contacts.optJSONArray("accepted") ?: org.json.JSONArray()
+                                        (0 until accepted.length()).any { i -> accepted.optJSONObject(i)?.optString("uid") == peerUid }
+                                    }.getOrDefault(false)
+                                }
+                                bridgeBusy.value = false
+                                if (!allowed) {
+                                    gattStatus.value = "Blocked: UID is not an accepted contact, or server verification failed."
+                                } else runCatching {
+                                    clientSignalBridge.value?.close()
+                                    clientSignalBridge.value = ArixSignalBleGattBridge(context, localUid, peerUid,
+                                        { packet -> gattClient.sendPacket(packet) },
+                                        { _, message -> e2eeChatMessages.add("Peer • $message") },
+                                        { message -> gattStatus.value = message })
+                                }.onFailure { gattStatus.value = "Secure BLE bridge refused: ${it.message ?: "verified session required"}" }
+                            }
+                        }
                     },
-                    enabled = gattConnected.value && peerUidInput.value.length == 10 && localUid.length == 10,
+                    enabled = gattConnected.value && peerUidInput.value.length == 10 && localUid.length == 10 && !bridgeBusy.value,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Attach verified E2EE to connected client") }
                 gattServerPeers.values.forEach { device ->
@@ -260,13 +281,31 @@ internal fun OfflineServerScreen() {
                         val peerUid = peerUidInput.value
                         if (!localUid.matches(Regex("^[0-9]{10}$")) || !peerUid.matches(Regex("^[0-9]{10}$")) || peerUid == localUid) {
                             gattStatus.value = "Sign in and enter a different valid 10-digit contact UID."
-                        } else runCatching {
-                            serverSignalBridges.remove(device.address)?.close()
-                            serverSignalBridges[device.address] = ArixSignalBleGattBridge(context, localUid, peerUid,
-                                { packet -> gattServer.sendPacket(device, packet) },
-                                { _, message -> e2eeChatMessages.add("Peer • $message") },
-                                { message -> gattStatus.value = message })
-                        }.onFailure { gattStatus.value = "Secure BLE bridge refused: ${it.message ?: "verified session required"}" }
+                        } else if (accountToken.isBlank() || !apiUrl.startsWith("https://")) {
+                            gattStatus.value = "Sign in and configure the secure API before attaching E2EE."
+                        } else {
+                            bridgeBusy.value = true
+                            gattStatus.value = "Checking accepted-contact permission..."
+                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                                val allowed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    runCatching {
+                                        val contacts = ArixApi.request(apiUrl, "/contacts", "GET", token = accountToken)
+                                        val accepted = contacts.optJSONArray("accepted") ?: org.json.JSONArray()
+                                        (0 until accepted.length()).any { i -> accepted.optJSONObject(i)?.optString("uid") == peerUid }
+                                    }.getOrDefault(false)
+                                }
+                                bridgeBusy.value = false
+                                if (!allowed) {
+                                    gattStatus.value = "Blocked: UID is not an accepted contact, or server verification failed."
+                                } else runCatching {
+                                    serverSignalBridges.remove(device.address)?.close()
+                                    serverSignalBridges[device.address] = ArixSignalBleGattBridge(context, localUid, peerUid,
+                                        { packet -> gattServer.sendPacket(device, packet) },
+                                        { _, message -> e2eeChatMessages.add("Peer • $message") },
+                                        { message -> gattStatus.value = message })
+                                }.onFailure { gattStatus.value = "Secure BLE bridge refused: ${it.message ?: "verified session required"}" }
+                            }
+                        }
                     }, modifier = Modifier.fillMaxWidth()) {
                         Text("Attach E2EE to server peer • ${device.address.takeLast(5)}")
                     }
