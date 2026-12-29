@@ -343,8 +343,11 @@ internal class ArixBleGattServer(
                 localServer.notifyCharacteristicChanged(device, notifyCharacteristic, false)
             }
             if (!initiated) {
-                synchronized(queue) { notificationInFlight.remove(device) }
-                onStatus("Android could not queue the next BLE notification.")
+                synchronized(queue) {
+                    queue.clear()
+                    notificationInFlight.remove(device)
+                }
+                onStatus("Android rejected a BLE notification; queued packet was discarded to prevent a stuck queue.")
             }
         } catch (_: SecurityException) {
             notificationInFlight.remove(device)
