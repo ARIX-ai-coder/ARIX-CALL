@@ -28,6 +28,7 @@ private data class OfflineIncomingRequest(
 @Composable
 internal fun OfflineServerScreen() {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val status = remember { mutableStateOf("Start visibility on one phone and discovery on the other.") }
     val peers = remember { mutableStateMapOf<String, String>() }
     val blePeers = remember { mutableStateMapOf<String, String>() }
@@ -252,7 +253,7 @@ internal fun OfflineServerScreen() {
                         } else {
                             bridgeBusy.value = true
                             gattStatus.value = "Checking accepted-contact permission..."
-                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                            coroutineScope.launch {
                                 val allowed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                     runCatching {
                                         val contacts = ArixApi.request(apiUrl, "/contacts", "GET", token = accountToken)
@@ -286,7 +287,7 @@ internal fun OfflineServerScreen() {
                         } else {
                             bridgeBusy.value = true
                             gattStatus.value = "Checking accepted-contact permission..."
-                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                            coroutineScope.launch {
                                 val allowed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                     runCatching {
                                         val contacts = ArixApi.request(apiUrl, "/contacts", "GET", token = accountToken)
