@@ -263,12 +263,20 @@ internal class ArixSignalProtocolStore private constructor(
         persist()
     }
 
-    /** True only when a peer identity is pinned and its device-1 Signal session exists. */
+    /**
+     * True only when the pinned identity, the identity accepted by Signal's
+     * session store, and the device-1 session are all present and consistent.
+     * A stale session must never be treated as verified after a key change.
+     */
     fun hasVerifiedPeerSession(uid: String): Boolean {
         if (!uid.matches(Regex("^[0-9]{10}$"))) return false
         val pinned = objectAt("signal_trusted_identities").optString(uid, "")
+        val accepted = objectAt("signal_remote_identities").optString("$uid:1", "")
         val session = objectAt("signal_sessions").optString("$uid:1", "")
-        return pinned.isNotBlank() && session.isNotBlank()
+        return pinned.isNotBlank() &&
+            accepted.isNotBlank() &&
+            session.isNotBlank() &&
+            pinned == accepted
     }
 
     /** Call only after the displayed fingerprint was compared independently by the user. */
