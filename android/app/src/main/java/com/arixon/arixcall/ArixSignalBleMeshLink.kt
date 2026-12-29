@@ -32,15 +32,13 @@ internal class ArixSignalBleMeshLink(
         peerUid = peerUid,
         sendPacket = sendProtectedPacket,
         onCiphertextReceived = { sequence, plaintext ->
-            val text = try {
-                StandardCharsets.UTF_8.newDecoder().decode(
-                    java.nio.ByteBuffer.wrap(plaintext)
-                ).toString()
-            } catch (_: Exception) {
-                onStatus("Authenticated mesh payload was not valid UTF-8 text.")
+            val body = runCatching {
+                ArixBleIdentityEnvelope.decode(plaintext, peerUid, localUid)
+            }.getOrElse {
+                onStatus("Rejected authenticated BLE message: sender/recipient identity mismatch.")
                 return@create
             }
-            onTextMessage(sequence, text)
+            onTextMessage(sequence, body)
         },
         onStatus = onStatus
     )
@@ -50,12 +48,13 @@ internal class ArixSignalBleMeshLink(
     fun sendText(message: String): Boolean {
         val body = message.trim()
         if (body.isEmpty()) return false
-        val bytes = body.toByteArray(StandardCharsets.UTF_8)
-        if (bytes.size > 32_768) {
-            onStatus("Offline message is too large (maximum 32 KiB).")
+        val envelope = try {
+            ArixBleIdentityEnvelope.encode(localUid, peerUid, body)
+        } catch (error: IllegalArgumentException) {
+            onStatus(error.message ?: "Offline message is invalid.")
             return false
         }
-        return channel.sendCiphertext(nextSequence.getAndIncrement(), bytes)
+        return channel.sendCiphertext(nextSequence.getAndIncrement(), envelope)
     }
 
     /**
