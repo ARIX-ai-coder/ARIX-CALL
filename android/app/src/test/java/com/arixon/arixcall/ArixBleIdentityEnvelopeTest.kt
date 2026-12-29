@@ -26,7 +26,7 @@ class ArixBleIdentityEnvelopeTest {
 
     @Test fun rejectsTamperedBodyLength() {
         val packet = ArixBleIdentityEnvelope.encode("1234567890", "0987654321", "hello")
-        packet[25] = 0
+        packet[28] = 0
         assertThrows(IllegalArgumentException::class.java) {
             ArixBleIdentityEnvelope.decode(packet, "1234567890", "0987654321")
         }
