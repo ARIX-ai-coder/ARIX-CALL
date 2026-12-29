@@ -263,6 +263,14 @@ internal class ArixSignalProtocolStore private constructor(
         persist()
     }
 
+    /** True only when a peer identity is pinned and its device-1 Signal session exists. */
+    fun hasVerifiedPeerSession(uid: String): Boolean {
+        if (!uid.matches(Regex("^[0-9]{10}$"))) return false
+        val pinned = objectAt("signal_trusted_identities").optString(uid, "")
+        val session = objectAt("signal_sessions").optString("$uid:1", "")
+        return pinned.isNotBlank() && session.isNotBlank()
+    }
+
     /** Call only after the displayed fingerprint was compared independently by the user. */
     fun pinPeer(uid: String, identityKeyBase64: String) {
         require(uid.matches(Regex("^[0-9]{10}$")))
