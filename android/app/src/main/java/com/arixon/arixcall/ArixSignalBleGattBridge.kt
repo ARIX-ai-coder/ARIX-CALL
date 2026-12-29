@@ -34,8 +34,12 @@ internal class ArixSignalBleGattBridge(
         sendProtectedPacket = { packet ->
             if (closed) false else sendProtectedPacket(packet)
         },
-        onTextMessage = onTextMessage,
-        onStatus = onStatus
+        onTextMessage = { sequence, message ->
+            // GATT callbacks may arrive on a Binder thread; Compose state must be
+            // touched only from the main thread.
+            handler.post { if (!closed) onTextMessage(sequence, message) }
+        },
+        onStatus = ::dispatchStatus
     )
 
     private val retryPump = object : Runnable {
@@ -44,7 +48,7 @@ internal class ArixSignalBleGattBridge(
             try {
                 link.retryDue()
             } catch (error: Exception) {
-                onStatus("BLE encrypted-message retry stopped: ${error.message ?: "channel error"}")
+                dispatchStatus("BLE encrypted-message retry stopped: ${error.message ?: "channel error"}")
             }
             if (!closed) handler.postDelayed(this, RETRY_INTERVAL_MS)
         }
@@ -52,7 +56,7 @@ internal class ArixSignalBleGattBridge(
 
     init {
         handler.postDelayed(retryPump, RETRY_INTERVAL_MS)
-        onStatus("Verified Signal session attached to BLE GATT packet transport.")
+        dispatchStatus("Verified Signal session attached to BLE GATT packet transport.")
     }
 
     /** Encrypts and queues a text message; no plaintext reaches the GATT callback. */
@@ -60,7 +64,7 @@ internal class ArixSignalBleGattBridge(
         if (closed) return false
         return runCatching { link.sendText(message) }
             .getOrElse {
-                onStatus("Encrypted BLE send failed: ${it.message ?: "channel error"}")
+                dispatchStatus("Encrypted BLE send failed: ${it.message ?: "channel error"}")
                 false
             }
     }
@@ -70,12 +74,16 @@ internal class ArixSignalBleGattBridge(
         if (closed || chunk.isEmpty()) return false
         return runCatching { link.receiveGattChunk(chunk.copyOf()) }
             .getOrElse {
-                onStatus("Encrypted BLE receive failed: ${it.message ?: "channel error"}")
+                dispatchStatus("Encrypted BLE receive failed: ${it.message ?: "channel error"}")
                 false
             }
     }
 
     fun pendingMessageCount(): Int = if (closed) 0 else link.pendingMessageCount()
+
+    private fun dispatchStatus(message: String) {
+        handler.post { if (!closed) onStatus(message) }
+    }
 
     @Synchronized
     fun close() {
