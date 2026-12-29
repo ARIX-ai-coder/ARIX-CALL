@@ -17,8 +17,8 @@ import java.util.concurrent.atomic.AtomicLong
  */
 internal class ArixSignalBleMeshLink(
     context: Context,
-    localUid: String,
-    peerUid: String,
+    private val localUid: String,
+    private val peerUid: String,
     private val sendProtectedPacket: (ByteArray) -> Boolean,
     private val onTextMessage: (Long, String) -> Unit,
     private val onStatus: (String) -> Unit = {}
